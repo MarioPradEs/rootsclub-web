@@ -1,0 +1,306 @@
+// The live backend: the same Supabase project, tables and RPCs as the Android app
+// (android/app/src/main/java/com/clubapp/data/supabase/*). Every rule stays on the server (RLS, RPCs);
+// this file only mirrors the calls. supabase-js is pinned and loaded as an ES module from jsDelivr.
+import * as map from './logic/mapping.js';
+import { myAccount } from './logic/money.js';
+import { normaliseCode } from './logic/code.js';
+import { zoned } from './logic/time.js';
+
+export const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { /* private mode */ } },
+};
+
+/** A failed call, classified like BackendFailures.classify: network, not_signed_in, not_allowed or unknown. */
+export class BackendError extends Error {
+  constructor(kind, cause) {
+    super(kind);
+    this.kind = kind;
+    this.code = cause?.code ?? null;
+    this.detail = cause?.message ?? '';
+  }
+}
+
+export function classify(error) {
+  const msg = `${error?.message ?? ''} ${error?.details ?? ''}`.toLowerCase();
+  if (error instanceof TypeError || /failed to fetch|networkerror|load failed|network request failed/.test(msg)) return 'network';
+  if (error?.status === 401 || error?.code === '28000' || /jwt|not authenticated/.test(msg)) return 'not_signed_in';
+  if (error?.status === 403 || error?.code === '42501' || /permission denied|row-level security/.test(msg)) return 'not_allowed';
+  return 'unknown';
+}
+
+const TEAM_COLS = 'id,name,club_colour,league,timezone,currency,invite_code,reminder_weekday,ground,ground_address,ground_url,club_id,category';
+const DAY_COLS = 'id,team_id,season_id,kind,date,starts_at,meet_at,place,place_address,place_url,kit_id,status,status_reason,notes,reply_by,home_away,rival_id,rival_name,matchday,goals_for,goals_against,callup_confirmed';
+const PLAYER_COLS = 'id,team_id,name,nickname,shirt_number,position,line,injured,is_active,is_captain,is_staff';
+const RIVAL_COLS = 'id,team_id,name,ground,ground_address,ground_url';
+const MEMBER_COLS = 'id,team_id,user_id,player_id,status';
+
+export async function createSupabaseAdapter(config, { importer = (u) => import(u) } = {}) {
+  const { createClient } = await importer(SUPABASE_JS);
+  const sb = createClient(config.supabaseUrl, config.supabaseAnonKey, {
+    auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  });
+
+  /** Runs a query builder / rpc and returns data, or throws a classified BackendError. */
+  async function q(builder) {
+    let res;
+    try { res = await builder; } catch (e) { throw new BackendError(classify(e), e); }
+    if (res.error) throw new BackendError(classify(res.error), res.error);
+    return res.data;
+  }
+  /** Same, but an older project without the table / function gives [fallback] (Android's runCatching). */
+  const soft = async (builder, fallback) => { try { return await q(builder); } catch (e) { if (e.kind === 'network') throw e; return fallback; } };
+
+  const userOf = (u) => (u ? { id: u.id, name: u.user_metadata?.full_name || u.user_metadata?.name || u.email || '', email: u.email ?? '' } : null);
+
+  // ---- Session ----
+
+  async function frozenTeams() {
+    const a = await soft(sb.rpc('my_frozen_spaces'), []);
+    const b = await soft(sb.rpc('my_frozen_club_spaces'), []);
+    const out = new Map();
+    for (const r of [...(a ?? []), ...(b ?? [])]) if (r.entity_kind === 'team') out.set(r.entity_id, r.mode);
+    return out;
+  }
+
+  const memberships = async (userId) => q(sb.from('team_members').select(MEMBER_COLS).eq('user_id', userId));
+
+  function rememberPending(t) { store.set(`pending_team_${t.id}`, JSON.stringify({ name: t.name, colour: t.colour })); }
+  function pendingTeam(teamId) {
+    let saved = null;
+    try { saved = JSON.parse(store.get(`pending_team_${teamId}`) ?? 'null'); } catch { /* ignore */ }
+    return map.team({ id: teamId, name: saved?.name ?? '', club_colour: saved?.colour });
+  }
+
+  return {
+    demo: false,
+
+    async user() {
+      const { data } = await sb.auth.getSession();
+      return userOf(data?.session?.user);
+    },
+    onAuth(cb) { sb.auth.onAuthStateChange((_event, session) => cb(userOf(session?.user))); },
+
+    async signIn(redirectTo) {
+      const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
+      if (error) throw new BackendError('sign_in', error);
+    },
+    async signOut() {
+      try { await sb.auth.signOut(); } catch { /* offline: the local session is cleared anyway */ }
+    },
+
+    /** minimum_age_confirmed() (0041), remembered on this device once true; a failed check lets the person in, like Android. */
+    async ageConfirmed(userId) {
+      if (store.get(`age_confirmed_${userId}`) === '1') return true;
+      try {
+        const ok = await q(sb.rpc('minimum_age_confirmed'));
+        if (ok === true) store.set(`age_confirmed_${userId}`, '1');
+        return ok !== false;
+      } catch { return true; }
+    },
+    async confirmAge(userId) {
+      await q(sb.rpc('confirm_minimum_age'));
+      store.set(`age_confirmed_${userId}`, '1');
+    },
+
+    /** «Tus espacios»: my teams (active and pending) and whether I also have clubs, leagues or refereeing (shown by Android only). */
+    async spaces(userId) {
+      const frozen = await frozenTeams();
+      const rows = (await memberships(userId)).filter((r) => map.memberStatus(r.status) && frozen.get(r.team_id) !== 'blocked');
+      const activeIds = rows.filter((r) => r.status === 'active').map((r) => r.team_id);
+      const teamRows = activeIds.length ? await q(sb.from('teams').select(TEAM_COLS).in('id', activeIds)) : [];
+      const byId = new Map(teamRows.map((r) => [r.id, map.team(r)]));
+      const teams = rows.map((r) => (r.status === 'active'
+        ? (byId.get(r.team_id) && { team: byId.get(r.team_id), status: 'active', playerId: r.player_id, frozen: frozen.get(r.team_id) ?? null })
+        : { team: pendingTeam(r.team_id), status: 'pending', playerId: null, frozen: null })).filter(Boolean);
+      const [clubs, leagues, referee] = await Promise.all([
+        soft(sb.rpc('my_clubs'), []), soft(sb.rpc('my_leagues'), []), soft(sb.rpc('my_referee_leagues'), []),
+      ]);
+      const otherSpaces = (clubs ?? []).length > 0 || (leagues ?? []).some((l) => l.manages) || (referee ?? []).length > 0;
+      return { teams, otherSpaces };
+    },
+
+    /** «Tengo un código»: a team code (team_by_invite), else any other kind of code the Android app takes. */
+    async lookupCode(raw) {
+      const code = normaliseCode(raw);
+      if (!code) return { kind: 'bad_format' };
+      const rows = await q(sb.rpc('team_by_invite', { p_code: code }));
+      const r = rows?.[0];
+      if (r) return { kind: 'team', code, team: { ...map.team({ id: r.id, name: r.name, club_colour: r.club_colour, league: r.league }), seasonName: r.season ?? '' } };
+      // Team and other codes never clash (gen_invite_code): league team, helper, referee, club coach, club staff (0036–0050).
+      for (const fn of ['league_team_by_code', 'league_helper_by_code', 'league_referee_by_code', 'club_coach_by_code', 'club_by_code']) {
+        const hit = await soft(sb.rpc(fn, { p_code: code }), []);
+        if (Array.isArray(hit) ? hit.length : hit) return { kind: 'other', code };
+      }
+      return { kind: 'none', code };
+    },
+
+    /** join_team(p_code, p_name, p_shirt_number): a pending request an admin approves. */
+    async joinTeam(found, name, shirtNumber) {
+      const args = { p_code: found.code };
+      if (name.trim()) args.p_name = name.trim();
+      if (shirtNumber != null) args.p_shirt_number = shirtNumber;
+      try {
+        await q(sb.rpc('join_team', args));
+      } catch (e) {
+        if (e.code === 'P0002' || /invalid invite code/i.test(e.detail)) throw new BackendError('unknown_code', e);
+        throw e;
+      }
+      rememberPending(found.team);
+    },
+
+    /** Cancel a pending request: leave_team(p_team) only while the membership is still pending. */
+    async cancelRequest(userId, teamId) {
+      const mine = (await memberships(userId)).find((r) => r.team_id === teamId);
+      if (!mine || mine.status !== 'pending') return;
+      await q(sb.rpc('leave_team', { p_team: teamId }));
+      store.del(`pending_team_${teamId}`);
+    },
+
+    // ---- One team ----
+
+    /** The team as the session snapshot loads it: team, active season, my player, kits and whether it is paused. */
+    async teamContext(userId, teamId) {
+      const frozen = await frozenTeams();
+      const mine = (await q(sb.from('team_members').select(MEMBER_COLS).eq('user_id', userId).eq('team_id', teamId)))[0];
+      if (!mine || mine.status !== 'active' || frozen.get(teamId) === 'blocked') return null;
+      const [teamRow] = await q(sb.from('teams').select(TEAM_COLS).eq('id', teamId));
+      if (!teamRow) return null;
+      const seasons = await q(sb.from('seasons').select('id,team_id,name,is_active').eq('team_id', teamId));
+      const kits = await q(sb.from('kits').select('id,team_id,name').eq('team_id', teamId));
+      const season = map.activeSeason(seasons);
+      return {
+        team: map.team(teamRow, season?.name ?? ''),
+        seasonId: season?.id ?? null,
+        playerId: mine.player_id ?? null,
+        frozen: frozen.get(teamId) ?? null,
+        kits: new Map(kits.map((k) => [k.id, k.name])),
+      };
+    },
+
+    /** The season's days with my replies and my call-ups (SupabaseClubData.days + playerReplies + playerCallups). */
+    async days(ctx) {
+      const teamId = ctx.team.id;
+      const rows = await q(sb.from('days').select(DAY_COLS).eq('team_id', teamId).order('date', { ascending: true }));
+      const rivals = await q(sb.from('rivals').select(RIVAL_COLS).eq('team_id', teamId));
+      const days = map.days(rows, rivals, ctx.seasonId, ctx.team.timezone);
+      let replies = {}, calledUp = new Set();
+      if (ctx.playerId) {
+        replies = map.playerReplies(await q(sb.from('day_replies').select('team_id,day_id,player_id,reply,arrival_time,reason,on_time').eq('player_id', ctx.playerId)), ctx.playerId);
+        calledUp = new Set((await q(sb.from('callups').select('team_id,day_id,player_id').eq('player_id', ctx.playerId))).map((c) => c.day_id));
+      }
+      return { days, replies, calledUp };
+    },
+
+    /** One day with its call-up, everybody's replies and the squad (observeDay + observeCallup). */
+    async dayDetail(ctx, dayId) {
+      const [row] = await q(sb.from('days').select(DAY_COLS).eq('id', dayId));
+      if (!row) return null;
+      const rivals = row.rival_id ? await q(sb.from('rivals').select(RIVAL_COLS).eq('id', row.rival_id)) : [];
+      const day = map.day(row, new Map(rivals.map((r) => [r.id, r])), ctx.team.timezone);
+      const callups = await q(sb.from('callups').select('day_id,player_id').eq('day_id', dayId));
+      const replies = await q(sb.from('day_replies').select('day_id,player_id,reply,arrival_time,reason,on_time').eq('day_id', dayId));
+      const players = (await q(sb.from('players').select(PLAYER_COLS).eq('team_id', ctx.team.id))).map(map.player);
+      return { day, callupIds: callups.map((c) => c.player_id), replies: map.dayReplies(replies), players };
+    },
+
+    /** Upsert into day_replies with the day's own team; the day_replies_stamp trigger sets replied_at and on_time. */
+    async reply(teamId, dayId, playerId, row) {
+      await q(sb.from('day_replies').upsert({ team_id: teamId, day_id: dayId, player_id: playerId, ...row }, { onConflict: 'day_id,player_id' }));
+    },
+
+    async players(ctx) {
+      return (await q(sb.from('players').select(PLAYER_COLS).eq('team_id', ctx.team.id))).map(map.player);
+    },
+
+    async standings(ctx) {
+      return map.standings(await q(sb.from('standings').select('*').eq('team_id', ctx.team.id)), ctx.seasonId);
+    },
+
+    /** «Mis pagos»: account_items of my player in this team, plus player_credit (0025). */
+    async myAccount(ctx) {
+      if (!ctx.playerId) return myAccount([], null, ctx.seasonId);
+      const rows = await q(sb.from('account_items').select('*').eq('team_id', ctx.team.id).eq('player_id', ctx.playerId));
+      const credit = await soft(sb.from('player_credit').select('player_id,credit').eq('player_id', ctx.playerId), []);
+      return myAccount(rows, ctx.playerId, ctx.seasonId, credit?.[0]?.credit ?? 0);
+    },
+
+    // ---- Across my teams (SupabasePersonal) ----
+
+    async agenda(userId) {
+      const frozen = await frozenTeams();
+      const mine = (await memberships(userId)).filter((m) => m.status === 'active' && frozen.get(m.team_id) !== 'blocked');
+      if (!mine.length) return [];
+      const ids = mine.map((m) => m.team_id);
+      const teams = new Map((await q(sb.from('teams').select(TEAM_COLS).in('id', ids))).map((r) => [r.id, map.team(r)]));
+      const from = zoned(new Date(Date.now() - 86400000), 'UTC').date; // a day back; each team's own today below
+      const rows = await q(sb.from('days').select(DAY_COLS).in('team_id', ids).gte('date', from));
+      const rivals = await q(sb.from('rivals').select(RIVAL_COLS).in('team_id', ids));
+      const players = mine.map((m) => m.player_id).filter(Boolean);
+      const dayIds = rows.map((d) => d.id);
+      const callups = players.length && dayIds.length ? await q(sb.from('callups').select('team_id,day_id,player_id').in('player_id', players).in('day_id', dayIds)) : [];
+      const replies = players.length && dayIds.length ? await q(sb.from('day_replies').select('team_id,day_id,player_id,reply,arrival_time,reason,on_time').in('player_id', players).in('day_id', dayIds)) : [];
+      return mine.filter((m) => teams.has(m.team_id)).map((m) => {
+        const team = teams.get(m.team_id);
+        const today = zoned(new Date(), team.timezone).date;
+        return {
+          team,
+          playerId: m.player_id ?? null,
+          frozen: frozen.get(m.team_id) ?? null,
+          days: map.days(rows.filter((d) => d.team_id === m.team_id), rivals.filter((r) => r.team_id === m.team_id), null, team.timezone).filter((d) => d.date >= today),
+          calledUp: new Set(callups.filter((c) => c.team_id === m.team_id && c.player_id === m.player_id).map((c) => c.day_id)),
+          replies: m.player_id ? map.playerReplies(replies.filter((r) => r.team_id === m.team_id), m.player_id) : {},
+        };
+      });
+    },
+
+    async myNumbers(userId) {
+      const mine = (await memberships(userId)).filter((m) => m.status === 'active' && m.player_id);
+      if (!mine.length) return [];
+      const ids = mine.map((m) => m.team_id), players = mine.map((m) => m.player_id);
+      const teams = new Map((await q(sb.from('teams').select(TEAM_COLS).in('id', ids))).map((r) => [r.id, map.team(r)]));
+      const seasons = await q(sb.from('seasons').select('id,team_id,name,is_active').in('team_id', ids));
+      const stats = await q(sb.from('player_stats').select('*').in('team_id', ids).in('player_id', players));
+      const keepers = await q(sb.from('keeper_stats').select('*').in('team_id', ids).in('player_id', players));
+      return mine.filter((m) => teams.has(m.team_id)).map((m) => {
+        const season = map.activeSeason(seasons.filter((s) => s.team_id === m.team_id))?.id ?? null;
+        return { team: teams.get(m.team_id), totals: map.myTeamNumbers(stats.filter((s) => s.team_id === m.team_id), keepers.filter((k) => k.team_id === m.team_id), m.player_id, season) };
+      });
+    },
+
+    // ---- Account ----
+
+    /**
+     * «Borrar mi cuenta» (SupabaseAccount.deleteMyAccount): the Edge Function delete-account first (it also removes the
+     * Storage files); 409 = last admin; anything else → delete_my_account() directly, which applies the same rules.
+     * In a browser a function without CORS headers fails before sending: that is treated as "not deployed" too.
+     */
+    async deleteAccount(userId) {
+      const { data } = await sb.auth.getSession();
+      const token = data?.session?.access_token;
+      if (!token) throw new BackendError('failed');
+      let answer = { kind: 'try_rpc' };
+      try {
+        const res = await fetch(`${config.supabaseUrl.replace(/\/$/, '')}/functions/v1/delete-account`, {
+          method: 'POST',
+          headers: { apikey: config.supabaseAnonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        answer = map.deletionAnswer(res.status, await res.text());
+      } catch { /* CORS or not reachable: try the RPC */ }
+      if (answer.kind === 'last_admin') throw Object.assign(new BackendError('last_admin'), { teams: answer.teams });
+      if (answer.kind === 'try_rpc') {
+        const { error } = await sb.rpc('delete_my_account');
+        if (error) {
+          const refusal = map.deletionRefusal(`${error.message} ${error.details ?? ''}`);
+          throw Object.assign(new BackendError(refusal.kind), { teams: refusal.teams ?? '' });
+        }
+      }
+      store.del(`age_confirmed_${userId}`);
+      await sb.auth.signOut().catch(() => {});
+    },
+  };
+}
