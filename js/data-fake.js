@@ -11,10 +11,10 @@ import * as votesLogic from './logic/votes.js';
 const ZONE = 'Europe/Madrid';
 
 /**
- * Builds the demo world around [now]; options: signedOut, ageCheck, empty, offline (every write fails as with no
+ * Builds the demo world around [now]; options: signedOut, ageCheck, empty, admins, offline (every write fails as with no
  * connection) and clock (what «now» is for the report's writes; the device's by default).
  */
-export function createFakeAdapter({ now = new Date(), signedOut = false, ageCheck = false, empty = false, offline = false, clock = () => Date.now() } = {}) {
+export function createFakeAdapter({ now = new Date(), signedOut = false, ageCheck = false, empty = false, offline = false, admins = null, clock = () => Date.now() } = {}) {
   const today = zoned(now, ZONE).date;
   const d = (n) => addDays(today, n);
   const ME = { id: 'u-me', name: 'Sam Carter', email: 'demo@example.com' };
@@ -149,7 +149,13 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
       }
       return later(c.kind === 'handover' ? { entityId: 'c-demo' } : {});
     },
-    async myAdminTeams() { return later(empty ? [] : [{ id: 't1', name: 'CD Roots', hasDays: true }]); },
+    /** [admins]: 'none' / 'many' (demo ?admins=…) to see the claim form for 0 / several teams; default CD Roots only. */
+    async myAdminTeams() {
+      const roots = { id: 't1', name: 'CD Roots', colour: '#C62828', hasDays: true };
+      if (empty || admins === 'none') return later([]);
+      if (admins === 'many') return later([{ id: 't3', name: 'Atlético Sur', colour: '#2E7D32', hasDays: false }, roots, { id: 't2', name: 'CD Riverside', colour: '#1565C0', hasDays: true }]);
+      return later([roots]);
+    },
     /** What the demo redeemed (tests). */
     redeemed() { return structuredClone(redeemed); },
     async joinTeam(found) {

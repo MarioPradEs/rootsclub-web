@@ -94,5 +94,11 @@ export function topBar({ title, back = null, refresh = true, account = false }) 
   </header>`;
 }
 
+/** A required field's label: the text and a red «*» (every form; the form shows [requiredNote] once). */
+export const requiredLabel = (text) => `${esc(text)}<span class="req" aria-hidden="true"> *</span>`;
+
+/** «* Campos obligatorios», once per form with [requiredLabel] fields (near the top or above the main button). */
+export const requiredNote = () => `<p class="req-note"><span class="req" aria-hidden="true">*</span> ${esc(t('web_required_note').replace(/^\*\s*/, ''))}</p>`;
+
 export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
 export const loading = () => `<div class="loading" role="status"><span class="spinner" aria-hidden="true"></span>${esc(t('web_loading'))}</div>`;

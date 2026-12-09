@@ -16,7 +16,7 @@ import * as JUI from './join-ui.js';
 import { WEB_VERSION, updateDue, bannerState, shouldReload } from './logic/version.js';
 import {
   esc, attr, ICON, shield, kindLabel, dayTitle, versus, timeLine, statusTag, replyPill, replyButtons,
-  dateBadge, longDate, shortDate, topBar, empty, loading,
+  dateBadge, longDate, shortDate, topBar, empty, loading, requiredLabel, requiredNote,
 } from './ui.js';
 
 const ROOTS_RED = '#C62828';
@@ -270,11 +270,12 @@ const PAGES = {
     const c = S.code;
     const r = c.result;
     let status = '';
+    let claim = false; // the league claim card shows its own «* Campos obligatorios»
     if (c.searching) status = `<p class="muted" role="status">${esc(t('join_searching'))}</p>`;
     else if (r?.kind === 'bad_format') status = `<p class="error" role="alert">${esc(t('join_bad_format'))}</p>`;
     else if (r?.kind === 'none') status = `<p class="error" role="alert">${esc(c.fromLink ? t('web_link_dead') : t('join_not_found', r.code))}</p>`;
     else if (r?.kind === 'other') status = `<p class="neutral" role="status">${esc(t('web_code_android'))}</p>`;
-    else if (r && r.kind !== 'team' && r.kind !== 'bad_format') status = JUI.foundCard(r, c);
+    else if (r && r.kind !== 'team' && r.kind !== 'bad_format') { status = JUI.foundCard(r, c); claim = true; }
     else if (r?.kind === 'team') {
       const sp = await S.backend.spaces(S.user.id);
       if (token !== S.token) return null;
@@ -288,7 +289,7 @@ const PAGES = {
           <button type="button" class="btn block" data-act="cancel-request" data-team="${attr(r.team.id)}" data-name="${attr(r.team.name)}">${esc(t('lobby_pending_cancel'))}</button></section>`;
       } else {
         status = `<section class="card"><form id="join-form" novalidate>${head}
-          <label class="field"><span>${esc(t('join_name_label'))}</span><input name="name" maxlength="60" autocomplete="name" value="${attr(c.name ?? S.user.name)}" required>
+          <label class="field"><span>${requiredLabel(t('join_name_label'))}</span><input name="name" maxlength="60" autocomplete="name" aria-required="true" value="${attr(c.name ?? S.user.name)}" required>
             <small>${esc(t('join_name_hint'))}</small></label>
           <label class="field"><span>${esc(t('join_number_label'))}</span><input name="number" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="${attr(c.number ?? '')}">
             <small>${esc(t('join_number_hint'))}</small></label>
@@ -299,9 +300,10 @@ const PAGES = {
     }
     return `${topBar({ title: t('join_title'), back: '#/', refresh: false })}
       <main class="page">
-        <label class="field"><span>${esc(t('join_code_label'))}</span>
-          <input id="code-input" class="code-input" value="${attr(c.raw)}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="TRI-4827" aria-describedby="code-hint">
+        <label class="field"><span>${requiredLabel(t('join_code_label'))}</span>
+          <input id="code-input" class="code-input" aria-required="true" value="${attr(c.raw)}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="TRI-4827" aria-describedby="code-hint">
           <small id="code-hint">${esc(t('join_code_hint'))}</small></label>
+        ${claim ? '' : requiredNote()}
         <div id="code-status" aria-live="polite">${status}</div>
         <p class="note">${esc(t('web_more_in_android'))}</p>
       </main>`;
@@ -842,9 +844,10 @@ function replyDialog(type, day, current) {
     const startValue = shortTime(current?.arrivalTime ?? (day?.kind === 'training' ? day?.startsAt : day?.meetAt ?? day?.startsAt) ?? '');
     dlg.innerHTML = `<form method="dialog" novalidate>
       <h2 class="h">${esc(late ? t('dialog_late_title') : t('dialog_cant_go_title'))}</h2>
-      ${late ? `<label class="field"><span>${esc(t('web_time_label'))}</span><input type="time" name="time" value="${attr(startValue)}" required></label>`
+      ${late ? `<label class="field"><span>${requiredLabel(t('web_time_label'))}</span><input type="time" name="time" value="${attr(startValue)}" required></label>`
         : `<div class="chips">${['reply_notif_reason_injury', 'reply_notif_reason_work', 'reply_notif_reason_other'].map((k) => `<button type="button" class="chip" data-reason="${attr(t(k))}">${esc(t(k))}</button>`).join('')}</div>
-           <label class="field"><span class="sr-only">${esc(t('dialog_reason_hint'))}</span><textarea name="reason" rows="2" maxlength="200" placeholder="${attr(t('dialog_reason_hint'))}">${esc(current?.type === 'cant_go' ? current.reason : '')}</textarea></label>`}
+           <label class="field"><span>${requiredLabel(t('dialog_reason_hint'))}</span><textarea name="reason" rows="2" maxlength="200" aria-required="true" placeholder="${attr(t('dialog_reason_hint'))}">${esc(current?.type === 'cant_go' ? current.reason : '')}</textarea></label>`}
+      ${requiredNote()}
       <p class="error" role="alert" hidden></p>
       <div class="row end"><button type="button" class="btn" value="cancel" data-close>${esc(t('dialog_cancel'))}</button>
         <button class="btn primary" value="send">${esc(t('dialog_send'))}</button></div></form>`;
@@ -976,7 +979,7 @@ async function lookup(code, refocus = false) {
     const r = await S.backend.lookupCode(code);
     if (r.kind === 'league_team' && !r.linked) {
       const adminTeams = await S.backend.myAdminTeams(S.user.id).catch(() => []);
-      S.code.league = { contactName: S.user.name, phone: '', adminTeams, choice: adminTeams.length ? `link:${adminTeams[0].id}` : 'new', newTeamName: r.name };
+      S.code.league = J.openClaim(r.name, S.user.name, adminTeams);
     }
     S.code.result = r;
   } catch (e) {
@@ -1022,22 +1025,25 @@ async function onRedeem() {
   }
 }
 
-/** The league team claim (claim_league_team), checked first like Android's LeagueClaimUi. */
+/**
+ * The league team claim (claim_league_team), checked first like Android's LeagueClaimUi. A new team takes the
+ * league team's name (the RPC's own default): it is the league's, not ours to edit.
+ */
 async function onLeagueClaim(form) {
   const r = S.code.result;
   if (!r || S.code.joining) return;
-  const choice = form.choice?.value ?? 'new';
-  const f = { ...S.code.league, contactName: form.contact.value, phone: form.phone.value, choice, newTeamName: form.newName.value };
+  const f = { ...S.code.league, contactName: form.contact.value, phone: form.phone.value, choice: form.choice?.value ?? S.code.league?.choice ?? null, tried: true };
   S.code.league = f;
-  const linkTeamId = choice.startsWith('link:') ? choice.slice(5) : null;
-  const problem = J.claimProblem({ contactName: f.contactName, phone: f.phone, choice: linkTeamId ? 'link' : 'new', linkTeamId, newTeamName: f.newTeamName });
-  if (problem) { S.code.error = t(problem === 'name' ? 'web_league_bad_name' : 'web_league_bad_contact'); return render(); }
+  const problem = J.claimProblem(f);
+  if (problem) { S.code.error = problem === 'team' ? '' : t('web_league_bad_contact'); return render(); }
+  const linkTeamId = f.choice.startsWith('link:') ? f.choice.slice(5) : null;
   const team = f.adminTeams?.find((x) => x.id === linkTeamId);
   if (team?.hasDays && !confirm(t('web_league_link_days', team.name))) return;
   S.code.joining = true; S.code.error = '';
   await render();
   try {
-    joined(r, await S.backend.redeem(r, { contactName: f.contactName, phone: J.normalisePhone(f.phone), linkTeamId, newTeamName: linkTeamId ? null : f.newTeamName }));
+    const res = await S.backend.redeem(r, { contactName: f.contactName, phone: J.normalisePhone(f.phone), linkTeamId, newTeamName: null });
+    joined(r, { ...res, teamName: team?.name ?? r.name });
   } catch (e) {
     S.code.joining = false;
     S.code.error = redeemRefusal(e, r);

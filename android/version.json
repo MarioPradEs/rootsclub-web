@@ -1,7 +1,7 @@
 {
-  "versionCode": 15,
-  "versionName": "0.0.14",
+  "versionCode": 16,
+  "versionName": "0.0.15",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Panel de gestión, votaciones y consultas de disponibilidad, y enlaces para entrar con código desde la web."
+  "notes": "Importar jornadas pegando el calendario, unirse a una liga con un solo botón y campos obligatorios marcados."
 }

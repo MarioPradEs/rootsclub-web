@@ -37,6 +37,9 @@ p { margin: 0; }
 .muted { color: var(--muted); }
 .note { color: var(--muted); font-size: 13px; }
 .error { color: var(--no); font-weight: 600; }
+/* Required fields (every form): a red «*» after the label and one «* Campos obligatorios» note. */
+.req { color: var(--no); font-weight: 700; }
+.req-note { color: var(--muted); font-size: 13px; margin: 0; }
 .neutral { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--r); padding: 12px 14px; color: var(--muted); font-size: 14px; }
 .warn-text { color: var(--warn) !important; }
 .label { font: 800 14px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 10px 0 0; display: flex; align-items: center; gap: 8px; }
@@ -113,6 +116,12 @@ nav.tabs a.on .ico { stroke-width: 2.6; }
 .code-input { font: 800 30px var(--head) !important; letter-spacing: .12em; text-transform: uppercase; text-align: center; }
 .check { display: flex; gap: 10px; align-items: center; min-height: 48px; font-weight: 600; }
 .check input { width: 22px; height: 22px; accent-color: var(--club); }
+/* League team claim: «¿Es CD Roots este equipo?» / «¿Cuál de tus equipos es?» */
+.claim-team { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.claim-team legend { font-weight: 700; padding: 0; margin-bottom: 4px; }
+.claim-choice > span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.claim-choice small { color: var(--muted); font-weight: 400; font-size: 13px; }
+.claim-choice input { flex: none; }
 
 /* Welcome */
 .welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: calc(32px + env(safe-area-inset-top)) 24px 32px;

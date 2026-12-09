@@ -4,6 +4,7 @@
 import * as map from './logic/mapping.js';
 import { myAccount } from './logic/money.js';
 import { normaliseCode } from './logic/code.js';
+import { linkableTeamIds } from './logic/join.js';
 import { zoned } from './logic/time.js';
 import * as ref from './logic/referee.js';
 import * as votesLogic from './logic/votes.js';
@@ -182,18 +183,20 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
       }
     },
 
-    /** Teams I am the main admin of (member_roles 'admin', active), with whether they have days (0052 asks first). */
+    /**
+     * Teams claim_league_team lets me link (is_full_admin: main admin, active, not blocked), with whether they have
+     * days (0052 asks first). Never offers a team the RPC would refuse.
+     */
     async myAdminTeams(userId) {
-      const roles = await soft(sb.from('member_roles').select('team_id').eq('user_id', userId).eq('role', 'admin'), []);
-      const ids = [...new Set((roles ?? []).map((r) => r.team_id))];
-      if (!ids.length) return [];
-      const active = (await memberships(userId)).filter((m) => ids.includes(m.team_id) && m.status === 'active').map((m) => m.team_id);
+      const roles = await soft(sb.from('member_roles').select('team_id,role').eq('user_id', userId).eq('role', 'admin'), []);
+      if (!(roles ?? []).length) return [];
+      const active = linkableTeamIds({ roles: roles ?? [], memberships: await memberships(userId), frozen: await frozenTeams() });
       if (!active.length) return [];
       const rows = await q(sb.from('teams').select('id,name,club_colour').in('id', active));
       const out = [];
       for (const r of rows) {
         const days = await soft(sb.from('days').select('id').eq('team_id', r.id).limit(1), []);
-        out.push({ id: r.id, name: r.name ?? '', hasDays: (days ?? []).length > 0 });
+        out.push({ id: r.id, name: r.name ?? '', colour: r.club_colour ?? null, hasDays: (days ?? []).length > 0 });
       }
       return out.sort((a, b) => a.name.localeCompare(b.name));
     },

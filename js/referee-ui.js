@@ -1,7 +1,7 @@
 // HTML of the referee's screens on the web («Arbitraje»: my fixtures and the live report), mirroring the Android
 // RefereeHome and MatchReportScreen. Pure builders: they read a state object and return markup (all data via esc()).
 import { t, tp } from './i18n.js';
-import { esc, attr, ICON, shield, shortDate } from './ui.js';
+import { esc, attr, ICON, shield, shortDate, requiredLabel, requiredNote } from './ui.js';
 import { crestInitials, mapsUrl } from './logic/mapping.js';
 import * as R from './logic/referee.js';
 
@@ -231,11 +231,12 @@ export function eventForm(a, d) {
     <label class="field"><span>${esc(t('report_minute'))}</span><input name="minute" inputmode="tel" autocomplete="off" maxlength="6" value="${attr(d.minute)}" placeholder="${attr(t('report_minute_hint'))}"></label>
     ${d.badMinute ? `<p class="error" role="alert">${esc(t('report_minute_bad'))}</p>` : ''}
     ${second ? `<p class="error">${esc(t('report_second_yellow_note'))}</p>` : ''}
-    ${d.kind !== 'timeout' ? `<fieldset class="pick"><legend class="label">${esc(t('report_player'))}</legend>
+    ${d.kind !== 'timeout' ? `<fieldset class="pick"><legend class="label">${R.needsPerson(d.kind) ? requiredLabel(t('report_player')) : esc(t('report_player'))}</legend>
       ${options('person', people, d.person, R.isGoal(d.kind) ? t('report_unknown_scorer') : d.kind === 'foul' ? t('report_no_player') : null)}
       ${people.length ? '' : `<p class="note">${esc(t('report_no_players'))}</p>`}</fieldset>` : ''}
     ${d.kind === 'goal' ? `<fieldset class="pick"><legend class="label">${esc(t('report_assist'))}</legend>
       ${options('assist', people.filter((p) => key(p) !== d.person), d.assist, t('report_no_assist'))}</fieldset>` : ''}
+    ${R.needsPerson(d.kind) ? requiredNote() : ''}
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     <div class="row end sheet-actions">
       ${d.editing ? `<button type="button" class="btn danger-text" data-remove>${esc(t('report_edit_remove'))}</button>` : ''}
@@ -263,9 +264,10 @@ export function guestForm(a, d) {
   return `<form method="dialog" novalidate>
     <h2 class="h">${esc(t('report_guest_add'))}</h2>
     <div class="ctl-team">${sideCrest(s, 24)}<b>${esc(s.name)}</b></div>
-    <label class="field"><span>${esc(t('report_guest_name'))}</span><input name="gname" autocomplete="off" maxlength="${R.GUEST_NAME_MAX}" required value="${attr(d.name)}"></label>
+    <label class="field"><span>${requiredLabel(t('report_guest_name'))}</span><input name="gname" autocomplete="off" maxlength="${R.GUEST_NAME_MAX}" required aria-required="true" value="${attr(d.name)}"></label>
     <label class="field"><span>${esc(t('report_guest_number'))} <small>${esc(t('web_optional'))}</small></span><input name="number" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" value="${attr(d.number)}"></label>
     <p class="note">${esc(t('league_guests_hint'))}</p>
+    ${requiredNote()}
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     <div class="row end sheet-actions"><button type="button" class="btn" data-close>${esc(t('dialog_cancel'))}</button>
       <button class="btn primary" data-save ${ok ? '' : 'disabled'}>${esc(d.busy ? t('web_loading') : t(d.offline ? 'web_retry' : 'report_add'))}</button></div>

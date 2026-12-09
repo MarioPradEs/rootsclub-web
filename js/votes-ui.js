@@ -2,7 +2,7 @@
 // league's secret votes and availability polls (0057). Pure builders: a state object in, markup out (data via esc()).
 // Players and delegates see and answer here; creating, closing and deleting stay in the Android app.
 import { t, tp, lang } from './i18n.js';
-import { esc, attr, ICON, shortDate } from './ui.js';
+import { esc, attr, ICON, shortDate, requiredLabel, requiredNote } from './ui.js';
 import { shortTime } from './logic/time.js';
 import * as V from './logic/votes.js';
 
@@ -113,14 +113,16 @@ export function pollCard(a, editing = false, busy = false) {
         <label class="seg can"><input type="radio" name="can" value="1" ${a.canPlay === true ? 'checked' : ''}><span>${esc(t('poll_can'))}</span></label>
         <label class="seg cant"><input type="radio" name="can" value="0" ${a.canPlay === false ? 'checked' : ''}><span>${esc(t('poll_cant'))}</span></label></div>
       <label class="field"><span>${esc(t('poll_note'))}</span><input name="note" maxlength="${V.NOTE_MAX}" value="${attr(a.note)}" placeholder="${attr(t('poll_note_hint'))}" autocomplete="off"></label>
+      ${requiredNote()}
       <p class="error" role="alert" hidden></p>
       <button class="btn primary block" ${busy ? 'disabled' : ''}>${esc(t('poll_send'))}</button></form>`;
   const answered = `<div class="poll-answer"><p><b class="${a.canPlay ? 'can' : 'cant'}">${esc(t('poll_your_answer', answer))}</b>
       ${a.note ? `<small>${esc(a.note)}</small>` : ''}</p>
       ${a.isOpen ? `<button type="button" class="btn small" data-act="poll-change" data-poll="${attr(a.id)}">${esc(t('poll_change'))}</button>` : ''}</div>`;
+  const asking = !(a.answered && !editing) && a.isOpen;
   return `<article class="card vote-card poll" id="ask-${attr(a.id)}">
     <p class="vote-meta"><span class="tag small">${esc(t('poll_title'))}</span><small>${esc(t('league_vote_from', a.leagueName))}</small></p>
-    <h3 class="vote-q">${esc(a.question)}</h3>
+    <h3 class="vote-q">${asking ? requiredLabel(a.question) : esc(a.question)}</h3>
     <p class="vote-when">${ICON.calendar}<span>${esc(dates)}</span></p>
     ${a.answered && !editing ? answered : a.isOpen ? form : ''}
   </article>`;
