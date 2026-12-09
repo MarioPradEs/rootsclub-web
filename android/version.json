@@ -1,7 +1,7 @@
 {
-  "versionCode": 17,
-  "versionName": "0.0.16",
+  "versionCode": 18,
+  "versionName": "0.0.17",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Ranking de tarjetas y sanciones: reglas por liga, anotar cuándo se cumplen y aviso de sancionados."
+  "notes": "Pasar lista en un entreno: sale toda la plantilla."
 }
