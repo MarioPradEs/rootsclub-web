@@ -34,7 +34,10 @@
   "web_ref_stale": "Sin conexión: puede que el acta no esté al día.",
   "web_ref_final_confirm": "¿Pitar el final? El acta queda pendiente de que la liga la valide.",
   "web_ref_tbd": "Por decidir",
-  "web_ref_gone": "Este partido ya no está entre los tuyos."
+  "web_ref_gone": "Este partido ya no está entre los tuyos.",
+  "web_ref_guests_count": "Invitados {1}/{2}",
+  "web_ref_guest_remove_cd": "Quitar a {1}",
+  "web_optional": "(opcional)"
  },
  "en": {
   "web_android_spaces": "Clubs and leagues are managed in the Android app.",
@@ -71,6 +74,9 @@
   "web_ref_stale": "No connection: the report may be out of date.",
   "web_ref_final_confirm": "Blow the final whistle? The report then waits for the league to validate it.",
   "web_ref_tbd": "To be decided",
-  "web_ref_gone": "This match is no longer one of yours."
+  "web_ref_gone": "This match is no longer one of yours.",
+  "web_ref_guests_count": "Guests {1}/{2}",
+  "web_ref_guest_remove_cd": "Remove {1}",
+  "web_optional": "(optional)"
  }
 }

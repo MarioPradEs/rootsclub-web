@@ -297,6 +297,12 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
     async updateReportEvent(eventId, draft) { await q(sb.rpc('update_league_report_event', { p_event: eventId, ...ref.eventParams(draft) })); },
     async deleteReportEvent(eventId) { await q(sb.rpc('delete_league_report_event', { p_event: eventId })); },
     async setReportMvp(fixtureId, person) { await q(sb.rpc('set_league_report_mvp', { p_fixture: fixtureId, p_kind: person?.kind ?? null, p_person: person?.id ?? null })); },
+    /** A guest («invitado») for one side, up to the league's max_guests (refusals: «limit: guests per team», «invalid guest»). */
+    async addGuest(fixtureId, side, name, number) {
+      return q(sb.rpc('add_league_match_guest', { p_fixture: fixtureId, p_side: side, p_name: name, p_shirt_number: number ?? null }));
+    },
+    /** Removes a guest; his own lines go with him, as an assist he is just taken off (0043 cascades). */
+    async deleteGuest(guestId) { await q(sb.rpc('delete_league_match_guest', { p_guest: guestId })); },
 
     // ---- Account ----
 

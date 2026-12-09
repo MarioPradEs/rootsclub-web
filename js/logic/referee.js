@@ -257,6 +257,37 @@ export function countdown(endsAt, now) {
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
 }
 
+// ---------- Guests («invitados», 0043) ----------
+
+export const GUEST_NAME_MAX = 60;
+
+/** A side's guests in the roster, as written. */
+export const guestsOf = (roster, side) => roster.filter((p) => p.kind === 'guest' && p.side === side);
+
+/**
+ * May the referee add a guest to [side]? null = yes; 'none' = the league allows no guests (max_guests 0);
+ * 'limit' = that side already has the league's maximum; 'locked' = the report can't be written (validated, assistant…).
+ * Guests can be added before kick-off too (add_league_match_guest only needs a writable report).
+ */
+export function guestBlock(a, side, editing) {
+  if (!editing) return 'locked';
+  const max = a.report.maxGuests ?? 0;
+  if (max <= 0) return 'none';
+  return guestsOf(a.roster, side).length >= max ? 'limit' : null;
+}
+
+/** RefereeRules.checkGuest: name 2–60 (trimmed), dorsal blank or 0–99. { name, number } or null when wrong. */
+export function checkGuest(name, numberText) {
+  const n = String(name ?? '').trim();
+  const raw = String(numberText ?? '').trim();
+  if (n.length < 2 || n.length > GUEST_NAME_MAX) return null;
+  if (raw && !/^\d{1,2}$/.test(raw)) return null;
+  return { name: n, number: raw ? Number(raw) : null };
+}
+
+/** The lines that go with a guest when he is removed (delete_league_match_guest: his own lines; he is only taken off as assist). */
+export const guestLines = (events, guestId) => events.filter((e) => e.person?.kind === 'guest' && e.person.id === guestId);
+
 // ---------- The report as a screen reads it ----------
 
 /** What the screen may do with [a] = { fixture, report, events, roster }. */
@@ -274,6 +305,7 @@ export function abilities(a, now = Date.now()) {
   return {
     sidesKnown, validated, assistant, editing, started, futsal, canWriteLines, half,
     next: editing ? nextStep(r) : null,
+    guestBlock: (side) => guestBlock(a, side, editing),
     fouls: (side) => fouls(a.events, side, half, p, r.secondHalfAt),
     timeoutLeft: (side) => timeoutLeft(a.events, side, half, r.timeouts, p, r.secondHalfAt),
     canCallTimeout: (side) => futsal && canWriteLines && isRunning(r.phase) && timeoutLeft(a.events, side, half, r.timeouts, p, r.secondHalfAt),
@@ -301,6 +333,8 @@ export function refusal(message) {
   if (m.includes('timeouts_used_up')) return 'league_error_timeouts_used_up';
   if (m.includes('fixture_sides_missing')) return 'league_error_sides_missing';
   if (m.includes('report_not_started')) return 'league_error_report_not_started';
+  if (m.includes('limit: guests')) return 'league_error_guest_limit';
+  if (m.includes('invalid guest')) return 'league_error_bad_guest';
   if (/invalid report (event|mvp|phase)|limit: 200 events|invalid league format/.test(m)) return 'league_error_bad_event';
   if (/not allowed|row-level security|permission denied/.test(m)) return 'league_error_not_allowed';
   return null;

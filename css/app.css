@@ -349,7 +349,23 @@ dialog.sheet .chips .chip { min-height: 44px; }
 .opt:has(input:checked) { border-color: var(--club); background: var(--club-soft); }
 .opt input { width: 20px; height: 20px; accent-color: var(--club); flex: none; margin: 0; }
 .opt > span { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.opt > .tag { flex: none; }
 .opt .num { width: 26px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 .sheet-actions { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: var(--surface); padding: 10px 0 4px; }
 .sheet-actions .btn { flex: 1 1 auto; }
 .btn.danger-text { color: var(--no); border-color: color-mix(in srgb, var(--no) 40%, var(--line)); }
+/* «Invitados» on the acta: per side, «Invitados 1/2», each guest with «Quitar», «Añadir invitado». */
+.guests { display: flex; flex-direction: column; gap: 6px; }
+.guests .label { margin: 0; }
+.g-side { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; }
+.g-side + .g-side { border-top: 1px solid var(--line); margin-top: 6px; }
+.g-head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.g-head b { flex: 1; min-width: 0; font-size: 15px; line-height: 1.15; }
+.g-count { font-size: 13px; font-weight: 700; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.g-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.g-row { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.g-row + .g-row { border-top: 1px solid var(--line); }
+.g-row .num { width: 30px; height: 30px; border-radius: 50%; background: var(--club-soft); color: var(--club-ink); display: grid; place-items: center; font-weight: 800; font-size: 13px; flex: none; }
+.g-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.g-side > .btn .ico { width: 18px; height: 18px; }
+.g-side > .note { margin: 0; }

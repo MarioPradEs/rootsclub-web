@@ -745,6 +745,49 @@ function mvpDialog() {
   });
 }
 
+/** «Añadir invitado» (Android's GuestDialog + MatchReportViewModel.saveGuest); only while the side is under the max. */
+function guestDialog(side) {
+  const a = S.acta;
+  if (!a || RF.abilities(a).guestBlock(side)) return;
+  const d = { side, name: '', number: '', busy: false, error: '', offline: false };
+  sheet(() => RUI.guestForm(a, d), (dlg, paint) => {
+    const form = dlg.querySelector('form');
+    const keep = () => { d.name = form.gname.value; d.number = form.number.value; };
+    form.addEventListener('input', () => { keep(); dlg.querySelector('[data-save]').disabled = d.busy || !d.name.trim(); });
+    form.number.addEventListener('input', () => { form.number.value = form.number.value.replace(/\D/g, '').slice(0, 2); d.number = form.number.value; });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (d.busy) return;
+      keep();
+      const guest = RF.checkGuest(d.name, d.number);
+      if (!guest) { d.error = t('league_error_bad_guest'); d.offline = false; return paint(); }
+      d.busy = true; d.error = ''; paint();
+      try {
+        await S.backend.addGuest(a.fixture.id, side, guest.name, guest.number);
+        dlg.close(); dlg.remove();
+        if (S.acta) S.acta.failed = null;
+        await refreshActa(a.fixture.id);
+      } catch (err) {
+        d.busy = false;
+        // Without connection nothing is saved: the sheet keeps what was typed and «Añadir» tries again.
+        d.offline = err?.kind === 'network';
+        d.error = d.offline ? t('web_ref_offline') : refusalText(err);
+        paint();
+      }
+    });
+    if (!d.busy) setTimeout(() => form.gname.focus(), 0);
+  });
+}
+
+/** «Quitar» a guest: asks first (his goals and cards go with him), then delete_league_match_guest. */
+function onGuestDelete(guestId) {
+  const a = S.acta;
+  const g = a?.roster.find((p) => p.kind === 'guest' && p.id === guestId);
+  if (!g || !RF.abilities(a).editing) return;
+  if (!confirm(t('report_guest_delete_confirm', g.name))) return;
+  actaWrite(() => S.backend.deleteGuest(guestId));
+}
+
 // ---------- Reply dialog ----------
 
 function replyDialog(type, day, current) {
@@ -890,6 +933,8 @@ root.addEventListener('click', async (e) => {
   if (act === 'acta-timeout') return onActaTimeout(el.dataset.side);
   if (act === 'acta-edit') { const ev = S.acta?.events.find((x) => x.id === el.dataset.id); if (ev) eventDialog(ev.kind, ev.side, ev); return; }
   if (act === 'acta-mvp') return mvpDialog();
+  if (act === 'acta-guest') return guestDialog(el.dataset.side);
+  if (act === 'acta-guest-del') return onGuestDelete(el.dataset.id);
   if (act === 'acta-retry') { const again = S.acta?.failed; if (again) actaWrite(again); return; }
   if (act === 'delete') {
     S.del.busy = true; S.del.error = ''; render();

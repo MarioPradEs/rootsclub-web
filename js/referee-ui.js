@@ -8,6 +8,7 @@ import * as R from './logic/referee.js';
 const svg = (paths, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 export const WHISTLE = svg('<path d="M3 10.5A4.5 4.5 0 0 1 7.5 6H21v4.5h-5.2a6 6 0 1 1-12.8 0z"/><circle cx="9" cy="12.5" r="1.6"/><path d="M14 3v3"/>');
 const BALL = svg('<circle cx="12" cy="12" r="9"/><path d="M12 7.5l4 2.9-1.5 4.7h-5L8 10.4z"/><path d="M12 3v4.5M16 10.4l4.6-1.6M14.5 15.1l2.8 4M9.5 15.1l-2.8 4M8 10.4 3.4 8.8"/>');
+const PLUS = svg('<path d="M12 5v14M5 12h14"/>');
 const card = (colour, cls = '') => `<span class="cardi ${cls}" style="background:${colour}" aria-hidden="true"></span>`;
 const YELLOW = '#F2B705', RED = '#D32F2F';
 
@@ -174,7 +175,33 @@ export function actaBody(a, now = Date.now()) {
   const timeline = `<section class="card"><p class="label">${esc(t('live_events'))}</p>
       ${a.events.length ? (ab.canWriteLines ? `<p class="note">${esc(t('report_edit_hint'))}</p>` : '') : `<p class="muted">${esc(t('live_no_events'))}</p>`}
       ${lines ? `<ul class="tl">${lines}</ul>` : ''}</section>`;
-  return `${caption ? `<p class="caption">${esc(caption)}</p>` : ''}${board}${status}${offline}${stale}${whistle}${controls}${mvpCard}${timeline}`;
+  return `${caption ? `<p class="caption">${esc(caption)}</p>` : ''}${board}${status}${offline}${stale}${whistle}${controls}${mvpCard}${timeline}${guestsCard(a, ab)}`;
+}
+
+/**
+ * «Invitados» (Android's GuestsCard): each side's guests («Invitados 1/2»), «Quitar» on each and «Añadir invitado»
+ * while the report can be written. A league without guests says so; a side at the maximum keeps the button off and says why.
+ */
+export function guestsCard(a, ab) {
+  const f = a.fixture, max = a.report.maxGuests ?? 0;
+  if (!ab.sidesKnown) return '';
+  const any = [f.home, f.away].some((s) => R.guestsOf(a.roster, s.id).length);
+  if (max <= 0 && !any) return ab.editing ? `<p class="note">${esc(t('report_guests_none_allowed'))}</p>` : '';
+  if (!any && !ab.editing) return '';
+  const side = (s) => {
+    const list = R.guestsOf(a.roster, s.id);
+    const block = ab.guestBlock(s.id);
+    const rows = list.map((g) => `<li class="g-row"><b class="num">${g.number ?? ''}</b><span class="g-name">${esc(g.name)}</span>
+        ${ab.editing ? `<button type="button" class="btn small danger-text" data-act="acta-guest-del" data-id="${attr(g.id)}" aria-label="${attr(t('web_ref_guest_remove_cd', g.name))}">${esc(t('league_helper_remove'))}</button>` : ''}</li>`).join('');
+    const why = block === 'limit' ? `<p class="note" id="g-why-${attr(s.id)}">${esc(t('league_error_guest_limit'))}</p>` : '';
+    const add = ab.editing && max > 0 ? `<button type="button" class="btn small block" data-act="acta-guest" data-side="${attr(s.id)}"
+        ${block ? `disabled aria-describedby="g-why-${attr(s.id)}"` : ''}>${PLUS}<span>${esc(t('report_guest_add'))}</span></button>${why}` : '';
+    return `<div class="g-side"><div class="g-head">${sideCrest(s, 24)}<b>${esc(sideName(s))}</b>
+        <span class="g-count">${esc(max > 0 ? t('web_ref_guests_count', list.length, max) : String(list.length))}</span></div>
+      ${rows ? `<ul class="g-list">${rows}</ul>` : ''}${add}</div>`;
+  };
+  return `<section class="card guests" aria-label="${attr(t('report_guests'))}"><p class="label">${esc(t('report_guests'))}</p>
+    ${max > 0 ? `<p class="note">${esc(tp('report_guests_max', max))}</p>` : ''}${side(f.home)}${side(f.away)}</section>`;
 }
 
 // ---------- Dialogs ----------
@@ -226,6 +253,22 @@ export function mvpForm(a, d) {
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     <div class="row end sheet-actions"><button type="button" class="btn" data-close>${esc(t('report_mvp_later'))}</button>
       <button class="btn primary" ${d.busy ? 'disabled' : ''}>${esc(t('dialog_save'))}</button></div>
+  </form>`;
+}
+
+/** «Añadir invitado» for [d.side]: Nombre (2–60) and an optional Dorsal (0–99); Android's GuestDialog. */
+export function guestForm(a, d) {
+  const s = d.side === a.fixture.away.id ? a.fixture.away : a.fixture.home;
+  const ok = !d.busy && d.name.trim().length > 0;
+  return `<form method="dialog" novalidate>
+    <h2 class="h">${esc(t('report_guest_add'))}</h2>
+    <div class="ctl-team">${sideCrest(s, 24)}<b>${esc(s.name)}</b></div>
+    <label class="field"><span>${esc(t('report_guest_name'))}</span><input name="gname" autocomplete="off" maxlength="${R.GUEST_NAME_MAX}" required value="${attr(d.name)}"></label>
+    <label class="field"><span>${esc(t('report_guest_number'))} <small>${esc(t('web_optional'))}</small></span><input name="number" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" value="${attr(d.number)}"></label>
+    <p class="note">${esc(t('league_guests_hint'))}</p>
+    ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
+    <div class="row end sheet-actions"><button type="button" class="btn" data-close>${esc(t('dialog_cancel'))}</button>
+      <button class="btn primary" data-save ${ok ? '' : 'disabled'}>${esc(d.busy ? t('web_loading') : t(d.offline ? 'web_retry' : 'report_add'))}</button></div>
   </form>`;
 }
 

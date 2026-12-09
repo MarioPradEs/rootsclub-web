@@ -173,6 +173,8 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     async updateReportEvent(eventId, draft) { referee.write(); referee.update(eventId, draft); return later(null); },
     async deleteReportEvent(eventId) { referee.write(); referee.remove(eventId); return later(null); },
     async setReportMvp(fixtureId, person) { referee.write(); referee.setMvp(fixtureId, person); return later(null); },
+    async addGuest(fixtureId, side, name, number) { referee.write(); return later(referee.addGuest(fixtureId, side, name, number)); },
+    async deleteGuest(guestId) { referee.write(); referee.deleteGuest(guestId); return later(null); },
   };
 }
 
@@ -182,7 +184,8 @@ const refuse = (detail, kind = 'unknown') => Object.assign(new Error(kind), { ki
 /**
  * The demo referee (the signed-in person): two leagues, a fútbol 7 one (2 × 25′) and a fútbol sala one (2 × 20′,
  * one timeout per half); a F7 match being played, a futsal match in its second half with 6 fouls, a timeout used and a
- * player sent off 40 s ago, matches to come and a validated one. Writes follow the RPCs' checks.
+ * player sent off 40 s ago, matches to come and a validated one. The F7 league allows 2 guests per team and match
+ * (Atlético Sierra already has one in the live match); the futsal one none. Writes follow the RPCs' checks.
  */
 function demoReferee({ now, zone, clock, offline }) {
   const t0 = now.getTime();
@@ -203,6 +206,10 @@ function demoReferee({ now, zone, clock, offline }) {
   const roster = Object.keys(teams).flatMap((side, t) => first.slice(0, side.endsWith('2') || side.endsWith('5') ? 8 : 10).map((f, i) => ({
     id: `${side}-p${i + 1}`, kind: 'league_player', side, name: `${f} ${last[(i + t * 3) % last.length]}`, number: [1, 2, 4, 5, 6, 7, 8, 9, 10, 11][i],
   })));
+  // Guests («invitados») belong to one fixture: { id, fixtureId, kind: 'guest', side, name, number }.
+  let guests = [{ id: 'g1', fixtureId: 'fx1', kind: 'guest', side: 'a1', name: 'Rubén Prieto', number: 14 }];
+  let guestSeq = 1;
+  const everyone = () => [...roster, ...guests];
   const pl = (side, n) => roster.find((p) => p.side === side && p.number === n);
   const refOf = (p) => (p ? { id: p.id, kind: p.kind, name: p.name, number: p.number } : null);
   let seq = 0;
@@ -250,7 +257,8 @@ function demoReferee({ now, zone, clock, offline }) {
   const leagueOf = (f) => leagues.find((l) => l.id === f.league);
   const fixtureOf = (id) => fixtures.find((f) => f.id === id);
   const eventsOf = (id) => events.filter((e) => e.fixtureId === id);
-  const rosterOf = (f) => roster.filter((p) => p.side === f.home || p.side === f.away);
+  const rosterOf = (f) => [...roster.filter((p) => p.side === f.home || p.side === f.away),
+    ...guests.filter((g) => g.fixtureId === f.id).map(({ fixtureId, ...g }) => g)];
   const scoreOf = (f) => (f.report.phase === 'ready' ? [null, null] : ref.score(eventsOf(f.id), f.home, f.away));
   const canEdit = (f) => f.role === 'main' && f.report.status !== 'validated';
   const writable = (f) => { if (!f || !canEdit(f)) throw refuse('not allowed: league report', 'not_allowed'); };
@@ -279,7 +287,7 @@ function demoReferee({ now, zone, clock, offline }) {
           periods: r.periods ?? l.periods, gameFormat: l.format, timeouts: l.timeouts },
         events: ref.ordered(eventsOf(id)).map(({ fixtureId, ...e }) => e),
         roster: rosterOf(f).map((p) => ({ ...p })),
-        mvp: r.mvp ? { side: roster.find((p) => p.id === r.mvp.id)?.side, kind: r.mvp.kind, id: r.mvp.id, name: r.mvp.name, number: r.mvp.number, hidden: false } : null,
+        mvp: r.mvp ? { side: everyone().find((p) => p.id === r.mvp.id)?.side, kind: r.mvp.kind, id: r.mvp.id, name: r.mvp.name, number: r.mvp.number, hidden: false } : null,
       };
     },
     setPhase(id, step) {
@@ -296,7 +304,7 @@ function demoReferee({ now, zone, clock, offline }) {
       writable(f);
       check(f, draft, null);
       const e = { id: `ev${++seq}`, fixtureId: id, side: draft.side, kind: draft.kind, minute: draft.minute, added: draft.added ?? 0,
-        person: refOf(draft.person && roster.find((p) => p.id === draft.person.id)), assist: refOf(draft.assist && roster.find((p) => p.id === draft.assist.id)), createdAt: clock() };
+        person: refOf(draft.person && everyone().find((p) => p.id === draft.person.id)), assist: refOf(draft.assist && everyone().find((p) => p.id === draft.assist.id)), createdAt: clock() };
       events.push(e);
       return e.id;
     },
@@ -306,7 +314,7 @@ function demoReferee({ now, zone, clock, offline }) {
       writable(f);
       check(f, draft, eventId);
       events = events.map((e) => (e.id === eventId ? { ...e, side: draft.side, kind: draft.kind, minute: draft.minute, added: draft.added ?? 0,
-        person: refOf(draft.person && roster.find((p) => p.id === draft.person.id)), assist: refOf(draft.assist && roster.find((p) => p.id === draft.assist.id)) } : e));
+        person: refOf(draft.person && everyone().find((p) => p.id === draft.person.id)), assist: refOf(draft.assist && everyone().find((p) => p.id === draft.assist.id)) } : e));
     },
     remove(eventId) {
       const old = events.find((e) => e.id === eventId);
@@ -317,7 +325,28 @@ function demoReferee({ now, zone, clock, offline }) {
       const f = fixtureOf(id);
       writable(f);
       if (person && !rosterOf(f).some((p) => p.id === person.id && p.kind === person.kind)) throw refuse('invalid report mvp');
-      f.report.mvp = person ? refOf(roster.find((p) => p.id === person.id)) : null;
+      f.report.mvp = person ? refOf(everyone().find((p) => p.id === person.id)) : null;
+    },
+    /** add_league_match_guest: a writable report, one of its sides, name 2–60, dorsal 0–99, under the league's max. */
+    addGuest(id, side, name, number) {
+      const f = fixtureOf(id);
+      writable(f);
+      const ok = ref.checkGuest(name, number == null ? '' : String(number));
+      if ((side !== f.home && side !== f.away) || !ok || (number != null && !(Number.isInteger(number) && number >= 0 && number <= 99))) throw refuse('invalid guest');
+      if (guests.filter((g) => g.fixtureId === id && g.side === side).length >= leagueOf(f).maxGuests) throw refuse('limit: guests per team');
+      const g = { id: `g${++guestSeq}`, fixtureId: id, kind: 'guest', side, name: ok.name, number };
+      guests.push(g);
+      return g.id;
+    },
+    /** delete_league_match_guest: his lines go with him; as an assist or the MVP he is just taken off. */
+    deleteGuest(guestId) {
+      const g = guests.find((x) => x.id === guestId);
+      const f = g && fixtureOf(g.fixtureId);
+      writable(f);
+      const his = (p) => p?.kind === 'guest' && p.id === guestId;
+      guests = guests.filter((x) => x.id !== guestId);
+      events = events.filter((e) => !his(e.person)).map((e) => (his(e.assist) ? { ...e, assist: null } : e));
+      if (his(f.report.mvp)) f.report.mvp = null;
     },
   };
 
