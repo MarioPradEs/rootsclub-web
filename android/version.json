@@ -1,7 +1,7 @@
 {
-  "versionCode": 18,
-  "versionName": "0.0.17",
+  "versionCode": 19,
+  "versionName": "0.0.18",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Pasar lista en un entreno: sale toda la plantilla."
+  "notes": "Los entrenos no tienen convocatoria: salen todos los jugadores."
 }

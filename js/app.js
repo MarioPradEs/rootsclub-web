@@ -487,7 +487,7 @@ const PAGES = {
     const place = where(d, ctx.team);
     const maps = mapsUrl(place);
     const kit = d.kitId ? ctx.kits.get(d.kitId) : null;
-    const people = R.expected(d, det.players, det.callupIds);
+    const people = R.expected(d, det.players, det.callupIds, det.replies);
     const { counts, rows } = R.replyCounts(people, det.replies);
     const rowsHtml = rows.map((r) => `<li class="p ${r.state}"><span class="num">${r.player.shirtNumber ?? ''}</span>
         <span class="name">${esc(r.player.displayName)}</span>${replyPill(r.reply)}</li>`).join('');

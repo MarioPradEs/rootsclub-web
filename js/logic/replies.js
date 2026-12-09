@@ -72,11 +72,16 @@ export function validateReply(type, arrivalTime, reason) {
 
 /**
  * Who is expected on a day: the called-up players of a match (while nobody is called up yet, the active
- * squad), everybody active in a training. Staff records never count.
+ * squad). A training has no call-up (TrainingSquad, 2026-12-09): everybody active, answered or not, plus whoever
+ * left but is in its `callups` rows or answered ([replies], by player id). Staff records never count.
  */
-export function expected(day, players, callupIds) {
+export function expected(day, players, callupIds, replies = {}) {
   const squad = players.filter((p) => p.active && !p.isStaff);
-  if (isTraining(day) || callupIds.length === 0) return squad;
+  if (isTraining(day)) {
+    const kept = new Set(callupIds);
+    return players.filter((p) => !p.isStaff && (p.active || kept.has(p.id) || replies[p.id]));
+  }
+  if (callupIds.length === 0) return squad;
   const ids = new Set(callupIds);
   return players.filter((p) => ids.has(p.id) && !p.isStaff);
 }
