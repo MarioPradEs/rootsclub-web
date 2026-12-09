@@ -459,3 +459,23 @@ button.vote-opt:disabled { cursor: default; opacity: .7; }
 .update-banner .btn { flex: 1 1 0; }
 .web-version { text-align: center; }
 .android-block .web-only-note { font-style: italic; }
+
+/* «Tarjetas y sanciones» (Equipo › Tarjetas, Mis números, the acta's flags): texts wrap, never cut. */
+.cards-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cards-row { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); overflow-wrap: anywhere; }
+.cards-row.me { border-color: var(--club); }
+.cards-row p { margin: 4px 0 0; }
+.cards-row.rank { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.cards-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cards-who small, .g-name small { display: block; color: var(--muted); font-size: 13px; }
+.cards-count { flex: none; font-weight: 700; white-space: pre; font-variant-numeric: tabular-nums; }
+.cards-row.sanction { border-left: 4px solid var(--no); }
+.cards-facts { font-weight: 600; }
+.cards-left, .cards-banned { color: var(--no); font-weight: 700; }
+.cards-note { font-style: italic; color: var(--muted); }
+.cards-rule { margin: 4px 0 0; }
+.empty.small { padding: 12px 8px; }
+.my-cards { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.my-cards-team + .my-cards-team { border-top: 1px solid var(--line); padding-top: 8px; }
+.my-cards-team > b { display: block; margin-bottom: 2px; }
+.opt > .tag.no, .g-row > .tag.no { flex: none; }

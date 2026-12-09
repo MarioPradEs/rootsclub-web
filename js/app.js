@@ -4,6 +4,8 @@ import * as RF from './logic/referee.js';
 import * as RUI from './referee-ui.js';
 import * as V from './logic/votes.js';
 import * as VUI from './votes-ui.js';
+import * as C from './logic/cards.js';
+import * as CUI from './cards-ui.js';
 import { createBackend } from './backend.js';
 import * as R from './logic/replies.js';
 import { zoned, shortTime, relativeDay, timeText, formatDate } from './logic/time.js';
@@ -343,6 +345,12 @@ const PAGES = {
     setClub(ROOTS_RED);
     const list = await S.backend.myNumbers(S.user.id);
     if (token !== S.token) return null;
+    // «Tarjetas y sanciones» (0059) per team, best effort: a project without it (or offline) just shows no line.
+    const cardStates = await Promise.all(list.map((x) => (x.playerId
+      ? S.backend.cardBoard({ teamId: x.team.id, seasonId: x.seasonId ?? null }).then((b) => C.myStatus(b, x.playerId)).catch(() => null) : null)));
+    if (token !== S.token) return null;
+    const cardsBlock = cardStates.some(Boolean) ? `<h2 class="label">${esc(t('cards_tab'))}</h2><section class="card my-cards-card">${list.map((x, i) => (cardStates[i]
+      ? `<div class="my-cards-team">${list.length > 1 ? `<b>${esc(x.team.name)}</b>` : ''}${CUI.myCardsLine(cardStates[i])}</div>` : '')).join('')}</section>` : '';
     if (!list.length) return `${topBar({ title: t('my_numbers_title'), back: '#/' })}<main class="page">${empty(t('my_numbers_empty'))}</main>`;
     const tot = sumNumbers(list.map((x) => x.totals));
     const tiles = (n) => `<div class="stats">
@@ -355,6 +363,7 @@ const PAGES = {
       <h2 class="label">${esc(t('my_numbers_tab_all'))}</h2>${tiles(tot)}
       ${list.length > 1 ? `<h2 class="label">${esc(t('my_numbers_tab_team'))}</h2>${list.map((x) => `<section class="card team-numbers">
         <div class="found">${shield(x.team, 32)}<b>${esc(x.team.name)}</b></div>${tiles(x.totals)}</section>`).join('')}` : ''}
+      ${cardsBlock}
       <p class="note">${esc(t('my_numbers_note'))}</p></main>`;
   },
 
@@ -518,10 +527,15 @@ const PAGES = {
     const ctx = await teamCtx(route.teamId);
     if (!ctx) return null;
     setClub(ctx.team.colour);
-    const tab = route.params.get('tab') === 'table' ? 'table' : 'squad';
-    const seg = `<div class="segs" role="tablist">
-      <a role="tab" class="seg ${tab === 'squad' ? 'on' : ''}" aria-selected="${tab === 'squad'}" href="#/t/${attr(ctx.team.id)}/team">${esc(t('nav_squad'))}</a>
-      <a role="tab" class="seg ${tab === 'table' ? 'on' : ''}" aria-selected="${tab === 'table'}" href="#/t/${attr(ctx.team.id)}/team?tab=table">${esc(t('table_title'))}</a></div>`;
+    const tab = ['table', 'cards'].includes(route.params.get('tab')) ? route.params.get('tab') : 'squad';
+    const segTab = (name, label) => `<a role="tab" class="seg ${tab === name ? 'on' : ''}" aria-selected="${tab === name}" href="#/t/${attr(ctx.team.id)}/team${name === 'squad' ? '' : `?tab=${name}`}">${esc(label)}</a>`;
+    const seg = `<div class="segs" role="tablist">${segTab('squad', t('nav_squad'))}${segTab('table', t('table_title'))}${segTab('cards', t('cards_tab'))}</div>`;
+    if (tab === 'cards') {
+      // «Tarjetas» (0059), read only: the team's shared league when it has one, else its own league matches.
+      const board = await S.backend.cardBoard({ teamId: ctx.team.id, seasonId: ctx.seasonId });
+      if (token !== S.token) return null;
+      return teamShell(ctx, 'team', seg + CUI.cardsBody(board, { myPlayerId: ctx.playerId }));
+    }
     if (tab === 'squad') {
       const players = await S.backend.players(ctx);
       if (token !== S.token) return null;
@@ -593,14 +607,16 @@ async function loadActa(fixtureId, withHeader = true) {
   const data = await S.backend.report(fixtureId);
   if (!data) return null;
   const keep = S.acta?.fixture?.id === fixtureId ? S.acta : null;
-  return { fixture, ...data, failed: keep?.failed ?? null, stale: false };
+  return { fixture, ...data, failed: keep?.failed ?? null, stale: false, sanctioned: keep?.sanctioned ?? [] };
 }
 
 const actaShell = (body) => `${topBar({ title: t('report_title'), back: '#/ref' })}<main class="page acta">${body}</main>`;
 
 async function actaPage(fixtureId, token) {
-  const a = await loadActa(fixtureId, true);
+  // fixture_sanctioned once per acta load (best effort: nobody flagged when it fails or 0059 is missing).
+  const [a, sanctioned] = await Promise.all([loadActa(fixtureId, true), S.backend.fixtureSanctioned(fixtureId).catch(() => [])]);
   if (token !== S.token) return null;
+  if (a) a.sanctioned = sanctioned;
   S.acta = a;
   if (!a) return actaShell(empty(t('web_ref_gone')));
   startActaTimers(fixtureId, token);

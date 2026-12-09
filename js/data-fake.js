@@ -7,6 +7,7 @@ import { normaliseCode } from './logic/code.js';
 import { addDays, zoned } from './logic/time.js';
 import * as ref from './logic/referee.js';
 import * as votesLogic from './logic/votes.js';
+import * as cards from './logic/cards.js';
 
 const ZONE = 'Europe/Madrid';
 
@@ -56,6 +57,7 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
   players.push({ id: 'p99', team_id: 't1', name: 'Míster Roots', nickname: '', shirt_number: null, line: null, injured: false, is_active: true, is_captain: false, is_staff: true });
   players.push({ id: 'q1', team_id: 't2', name: 'Sam Carter', nickname: '', shirt_number: 8, line: 'midfielder', injured: false, is_active: true, is_captain: false, is_staff: false });
   const polls = demoVotes({ now, zone: ZONE, clock, offline, players });
+  const cardRows = demoCards({ today, days });
   const callups = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11', 'p12'].map((p) => ({ team_id: 't1', day_id: 'd2', player_id: p }));
   let replies = [
     { team_id: 't1', day_id: 'd1', player_id: 'p1', reply: 'going', arrival_time: null, reason: '' },
@@ -207,7 +209,7 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     },
     async myNumbers(userId) {
       const mine = members.filter((m) => m.user_id === userId && m.status === 'active' && m.player_id);
-      return later(mine.map((m) => ({ team: teamOf(m.team_id), totals: map.myTeamNumbers(stats.filter((s) => s.team_id === m.team_id), [], m.player_id, seasons.find((s) => s.team_id === m.team_id)?.id) })));
+      return later(mine.map((m) => ({ team: teamOf(m.team_id), playerId: m.player_id, seasonId: seasons.find((s) => s.team_id === m.team_id)?.id ?? null, totals: map.myTeamNumbers(stats.filter((s) => s.team_id === m.team_id), [], m.player_id, seasons.find((s) => s.team_id === m.team_id)?.id) })));
     },
     async deleteAccount() { user = null; emit(); return later(null); },
 
@@ -223,6 +225,16 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     async addGuest(fixtureId, side, name, number) { referee.write(); return later(referee.addGuest(fixtureId, side, name, number)); },
     async deleteGuest(guestId) { referee.write(); referee.deleteGuest(guestId); return later(null); },
 
+    // ---- Tarjetas y sanciones (0059) ----
+    /** CD Roots plays «Liga Local» (league scope, as my_leagues says); Veteranos Roots its own league (nothing yet). */
+    async cardBoard({ teamId, seasonId = null }) {
+      const leagues = empty ? [] : [{ league_id: 'LL', name: 'Liga Local', season: '2026-27', manages: false, team_id: 't1', league_team_id: 'lt1' }];
+      const scope = cards.cardScope(leagues, teamId, seasonId);
+      if (scope.kind !== 'league') return later(cards.EMPTY_BOARD(scope));
+      return later(cards.board(scope, cardRows.rules, cardRows.players, cardRows.sanctions));
+    },
+    async fixtureSanctioned(fixtureId) { return later(empty ? [] : cardRows.fixture(fixtureId).map(cards.fixtureSanction)); },
+
     // ---- Votaciones (0057) ----
     async votes(ctx) { return later(empty ? [] : polls.votesFor(ctx.team.id).map((r) => votesLogic.vote(r, ctx.team.timezone))); },
     async castVote(voteId, choice) { polls.write(); polls.cast(voteId, choice); return later(null); },
@@ -230,6 +242,42 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     async leagueAsks(ctx) { return later(empty ? [] : polls.asks().filter((r) => r.team_id === ctx.team.id).map((r) => votesLogic.ask(r, ctx.team.timezone))); },
     async castLeagueVote(voteId, leagueTeamId, choice) { polls.write(); polls.castLeague(voteId, leagueTeamId, choice); return later(null); },
     async answerPoll(pollId, leagueTeamId, canPlay, note) { polls.write(); polls.answer(pollId, leagueTeamId, canPlay, note); return later(null); },
+  };
+}
+
+/**
+ * The demo «Tarjetas» of «Liga Local» (rows as card_rules_for / card_players / card_sanctions return them), mirroring
+ * Android's demo: Hugo Martín's red at J9 changed by the directiva to 2 matches («Comité: entrada peligrosa»), 1 served,
+ * 1 left; Bruno León (UD Norte) with 3 yellows at J9, 1 left; Sam Carter (me) with 2 yellows (2 de 3); a Real Sierra
+ * player hidden from me (#4) whose double yellow is already served. The referee's live F7 match (fx1) flags CD Ribera's #6.
+ */
+function demoCards({ today, days }) {
+  const j9 = days.find((d) => d.id === 'd0');
+  const base = { origin_date: j9?.date ?? today, origin_matchday: 9, note: '', manual: false, served: 0, served_ids: [], next_id: null, next_date: null, next_matchday: null, next_rival: null };
+  const sanctions = [
+    { ...base, sanction_key: 'red:d0:p4', reason: 'red', league_team_id: 'lt1', team_id: 't1', team_name: 'CD Roots', player_id: 'p4', league_player_id: null,
+      player_name: 'Hugo Martín', shirt_number: 3, origin_id: 'd0', origin_rival: 'Atlético Valle', rule_matches: 1, matches: 2,
+      note: 'Comité: entrada peligrosa', served: 1, served_ids: ['fxL8'] },
+    { ...base, sanction_key: 'yellows:fxL9b:lpn7', reason: 'yellows', league_team_id: 'ltn', team_id: null, team_name: 'UD Norte', player_id: null,
+      league_player_id: 'lpn7', player_name: 'Bruno León', shirt_number: 7, origin_id: 'fxL9b', origin_rival: 'Peña Oeste', rule_matches: 1, matches: 1 },
+    { ...base, sanction_key: 'double_yellow:fxL8c:lps4', reason: 'double_yellow', league_team_id: 'lts', team_id: null, team_name: 'Real Sierra', player_id: null,
+      league_player_id: 'lps4', player_name: null, shirt_number: 4, origin_id: 'fxL8c', origin_date: addDays(today, -13), origin_matchday: 8, origin_rival: 'CD Ribera',
+      rule_matches: 1, matches: 1, served: 1, served_ids: ['fxL9c'] },
+  ];
+  const p = (o) => ({ league_team_id: null, team_id: null, team_name: '', player_id: null, league_player_id: null, player_name: null, shirt_number: null,
+    yellows: 0, reds: 0, accumulated: 0, yellow_limit: 3, pending: 0, ...o });
+  const players = [
+    p({ league_team_id: 'ltn', team_name: 'UD Norte', league_player_id: 'lpn7', player_name: 'Bruno León', shirt_number: 7, yellows: 3, pending: 1 }),
+    p({ league_team_id: 'ltv', team_name: 'Atlético Valle', league_player_id: 'lpv5', player_name: 'Iker Ríos', shirt_number: 5, yellows: 2, accumulated: 2 }),
+    p({ league_team_id: 'lt1', team_id: 't1', team_name: 'CD Roots', player_id: 'p1', player_name: 'Sam Carter', shirt_number: 8, yellows: 2, accumulated: 2 }),
+    p({ league_team_id: 'lt1', team_id: 't1', team_name: 'CD Roots', player_id: 'p4', player_name: 'Hugo Martín', shirt_number: 3, yellows: 1, reds: 1, accumulated: 1, pending: 1 }),
+    p({ league_team_id: 'lts', team_name: 'Real Sierra', league_player_id: 'lps4', player_name: null, shirt_number: 4, yellows: 1, reds: 1 }),
+    p({ league_team_id: 'lt1', team_id: 't1', team_name: 'CD Roots', player_id: 'p8', player_name: 'Pablo Gil', shirt_number: 10, yellows: 1, accumulated: 1 }),
+  ];
+  return {
+    rules: [{ yellow_limit: 3, red_matches: 1, double_yellow_matches: 1 }],
+    players, sanctions,
+    fixture: (id) => (id === 'fx1' ? [{ player_id: null, league_player_id: 'h1-p5', league_team_id: 'h1', reason: 'red', matches_left: 1 }] : []),
   };
 }
 

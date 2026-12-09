@@ -8,6 +8,7 @@ import { linkableTeamIds } from './logic/join.js';
 import { zoned } from './logic/time.js';
 import * as ref from './logic/referee.js';
 import * as votesLogic from './logic/votes.js';
+import * as cards from './logic/cards.js';
 
 export const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
 
@@ -330,7 +331,7 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
       const keepers = await q(sb.from('keeper_stats').select('*').in('team_id', ids).in('player_id', players));
       return mine.filter((m) => teams.has(m.team_id)).map((m) => {
         const season = map.activeSeason(seasons.filter((s) => s.team_id === m.team_id))?.id ?? null;
-        return { team: teams.get(m.team_id), totals: map.myTeamNumbers(stats.filter((s) => s.team_id === m.team_id), keepers.filter((k) => k.team_id === m.team_id), m.player_id, season) };
+        return { team: teams.get(m.team_id), playerId: m.player_id, seasonId: season, totals: map.myTeamNumbers(stats.filter((s) => s.team_id === m.team_id), keepers.filter((k) => k.team_id === m.team_id), m.player_id, season) };
       });
     },
 
@@ -365,6 +366,26 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
     },
     /** Removes a guest; his own lines go with him, as an assist he is just taken off (0043 cascades). */
     async deleteGuest(guestId) { await q(sb.rpc('delete_league_match_guest', { p_guest: guestId })); },
+
+    // ---- Tarjetas y sanciones (0059): reads only on the web; every rule is in the RPCs ----
+
+    /**
+     * The team's «Tarjetas»: its shared league (my_leagues) when linked, else its own league matches of the season.
+     * Before 0059 runs on the project the functions are missing: an empty board, no error (like Android).
+     */
+    async cardBoard({ teamId, seasonId = null }) {
+      const scope = cards.cardScope(await soft(sb.rpc('my_leagues'), []), teamId, seasonId);
+      const [rules, players, sanctions] = await Promise.all([
+        soft(sb.rpc('card_rules_for', cards.scopeParams(scope, false)), []),
+        soft(sb.rpc('card_players', cards.scopeParams(scope)), []),
+        soft(sb.rpc('card_sanctions', cards.scopeParams(scope)), []),
+      ]);
+      return cards.board(scope, rules, players, sanctions);
+    },
+    /** Who is sanctioned for this fixture (the referee acta's flags); best effort: any failure flags nobody. */
+    async fixtureSanctioned(fixtureId) {
+      try { return ((await q(sb.rpc('fixture_sanctioned', { p_fixture: fixtureId }))) ?? []).map(cards.fixtureSanction).filter(Boolean); } catch { return []; }
+    },
 
     // ---- Votaciones (0057): team and club votes, the league's secret votes and availability polls ----
 

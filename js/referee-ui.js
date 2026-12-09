@@ -4,6 +4,8 @@ import { t, tp } from './i18n.js';
 import { esc, attr, ICON, shield, shortDate, requiredLabel, requiredNote } from './ui.js';
 import { crestInitials, mapsUrl } from './logic/mapping.js';
 import * as R from './logic/referee.js';
+import * as C from './logic/cards.js';
+import { sanctionedChip } from './cards-ui.js';
 
 const svg = (paths, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 export const WHISTLE = svg('<path d="M3 10.5A4.5 4.5 0 0 1 7.5 6H21v4.5h-5.2a6 6 0 1 1-12.8 0z"/><circle cx="9" cy="12.5" r="1.6"/><path d="M14 3v3"/>');
@@ -175,7 +177,7 @@ export function actaBody(a, now = Date.now()) {
   const timeline = `<section class="card"><p class="label">${esc(t('live_events'))}</p>
       ${a.events.length ? (ab.canWriteLines ? `<p class="note">${esc(t('report_edit_hint'))}</p>` : '') : `<p class="muted">${esc(t('live_no_events'))}</p>`}
       ${lines ? `<ul class="tl">${lines}</ul>` : ''}</section>`;
-  return `${caption ? `<p class="caption">${esc(caption)}</p>` : ''}${board}${status}${offline}${stale}${whistle}${controls}${mvpCard}${timeline}${guestsCard(a, ab)}`;
+  return `${caption ? `<p class="caption">${esc(caption)}</p>` : ''}${board}${status}${offline}${stale}${whistle}${controls}${ab.sidesKnown ? sanctionedCard(a) : ''}${mvpCard}${timeline}${guestsCard(a, ab)}`;
 }
 
 /**
@@ -209,16 +211,33 @@ export function guestsCard(a, ab) {
 const KIND_LABEL = { goal: 'report_kind_goal', own_goal: 'report_kind_own_goal', yellow: 'report_kind_yellow', second_yellow: 'report_kind_second_yellow', red: 'report_kind_red', foul: 'report_kind_foul', timeout: 'report_kind_timeout' };
 const key = (p) => (p ? `${p.kind}:${p.id}` : '');
 
-function options(name, list, picked, none) {
+/** [banned] = C.sanctionedKeys(a.sanctioned): those players carry a «Sancionado» chip (a warning, still pickable). */
+function options(name, list, picked, none, banned = new Map()) {
   const row = (value, label, extra = '') => `<label class="opt"><input type="radio" name="${name}" value="${attr(value)}" ${picked === value ? 'checked' : ''}><span>${label}</span>${extra}</label>`;
   return (none ? row('', esc(none)) : '') + list.map((p) => row(key(p), `${p.number != null ? `<b class="num">${p.number}</b>` : '<b class="num"></b>'}${esc(p.name)}`,
-    p.kind === 'guest' ? `<span class="tag small">${esc(t('report_guest_tag'))}</span>` : '')).join('');
+    (p.kind === 'guest' ? `<span class="tag small">${esc(t('report_guest_tag'))}</span>` : '') + (banned.has(key(p)) ? sanctionedChip() : ''))).join('');
+}
+
+/**
+ * «Sancionados» of this match (fixture_sanctioned, read once per acta load): who, his side and the matches left.
+ * Only a warning: the referee can still write any line for them.
+ */
+export function sanctionedCard(a) {
+  const banned = C.sanctionedKeys(a.sanctioned);
+  const f = a.fixture;
+  const people = a.roster.filter((p) => banned.has(key(p)));
+  if (!people.length) return '';
+  const side = (id) => (id === f.away.id ? f.away : f.home);
+  return `<section class="card sanctioned-card" aria-label="${attr(t('cards_sanctioned_title'))}"><p class="label">${esc(t('cards_sanctioned_title'))}</p>
+    <ul class="g-list">${people.map((p) => `<li class="g-row"><b class="num">${p.number ?? ''}</b><span class="g-name">${esc(p.name)}<small>${esc(sideName(side(p.side)))}</small></span>
+      ${sanctionedChip()}</li>`).join('')}</ul></section>`;
 }
 
 /** The line dialog (new or [d.editing]): kind, side, minute, player and assist; Android's ReportEventDialog. */
 export function eventForm(a, d) {
   const futsal = a.report.gameFormat === '5';
   const people = a.roster.filter((p) => p.side === d.side);
+  const banned = C.sanctionedKeys(a.sanctioned);
   const picked = people.find((p) => key(p) === d.person) ?? null;
   const second = d.kind === 'yellow' && R.cardKind('yellow', picked, a.events, d.editing?.id) === 'second_yellow';
   const ok = !d.busy && !(R.needsPerson(d.kind) && !picked);
@@ -232,10 +251,10 @@ export function eventForm(a, d) {
     ${d.badMinute ? `<p class="error" role="alert">${esc(t('report_minute_bad'))}</p>` : ''}
     ${second ? `<p class="error">${esc(t('report_second_yellow_note'))}</p>` : ''}
     ${d.kind !== 'timeout' ? `<fieldset class="pick"><legend class="label">${R.needsPerson(d.kind) ? requiredLabel(t('report_player')) : esc(t('report_player'))}</legend>
-      ${options('person', people, d.person, R.isGoal(d.kind) ? t('report_unknown_scorer') : d.kind === 'foul' ? t('report_no_player') : null)}
+      ${options('person', people, d.person, R.isGoal(d.kind) ? t('report_unknown_scorer') : d.kind === 'foul' ? t('report_no_player') : null, banned)}
       ${people.length ? '' : `<p class="note">${esc(t('report_no_players'))}</p>`}</fieldset>` : ''}
     ${d.kind === 'goal' ? `<fieldset class="pick"><legend class="label">${esc(t('report_assist'))}</legend>
-      ${options('assist', people.filter((p) => key(p) !== d.person), d.assist, t('report_no_assist'))}</fieldset>` : ''}
+      ${options('assist', people.filter((p) => key(p) !== d.person), d.assist, t('report_no_assist'), banned)}</fieldset>` : ''}
     ${R.needsPerson(d.kind) ? requiredNote() : ''}
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     <div class="row end sheet-actions">
@@ -247,7 +266,8 @@ export function eventForm(a, d) {
 
 /** «Elige el MVP del partido»: both rosters (guests too), «Sin MVP»; «Ahora no» skips it. */
 export function mvpForm(a, d) {
-  const group = (s) => `<p class="label">${esc(s.name)}</p>${options('mvp', a.roster.filter((p) => p.side === s.id), d.picked, null)}`;
+  const banned = C.sanctionedKeys(a.sanctioned);
+  const group = (s) => `<p class="label">${esc(s.name)}</p>${options('mvp', a.roster.filter((p) => p.side === s.id), d.picked, null, banned)}`;
   return `<form method="dialog" novalidate>
     <h2 class="h">${esc(t('report_mvp_pick_title'))}</h2><p class="note">${esc(t('report_mvp_pick_hint'))}</p>
     <fieldset class="pick">${options('mvp', [], d.picked, t('report_mvp_none'))}${group(a.fixture.home)}${group(a.fixture.away)}</fieldset>
