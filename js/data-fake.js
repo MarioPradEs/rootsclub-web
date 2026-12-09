@@ -6,6 +6,7 @@ import { myAccount } from './logic/money.js';
 import { normaliseCode } from './logic/code.js';
 import { addDays, zoned } from './logic/time.js';
 import * as ref from './logic/referee.js';
+import * as votesLogic from './logic/votes.js';
 
 const ZONE = 'Europe/Madrid';
 
@@ -54,6 +55,7 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
   const players = names.map((n, i) => ({ id: `p${i + 1}`, team_id: 't1', name: n, nickname: i === 0 ? 'Mario' : '', shirt_number: [8, 1, 2, 3, 4, 5, 6, 10, 14, 9, 11, 7, 13, 15][i], line: lines[i], injured: i === 13, is_active: true, is_captain: i === 7, is_staff: false }));
   players.push({ id: 'p99', team_id: 't1', name: 'Míster Roots', nickname: '', shirt_number: null, line: null, injured: false, is_active: true, is_captain: false, is_staff: true });
   players.push({ id: 'q1', team_id: 't2', name: 'Sam Carter', nickname: '', shirt_number: 8, line: 'midfielder', injured: false, is_active: true, is_captain: false, is_staff: false });
+  const polls = demoVotes({ now, zone: ZONE, clock, offline, players });
   const callups = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11', 'p12'].map((p) => ({ team_id: 't1', day_id: 'd2', player_id: p }));
   let replies = [
     { team_id: 't1', day_id: 'd1', player_id: 'p1', reply: 'going', arrival_time: null, reason: '' },
@@ -78,6 +80,17 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     { team_id: 't2', season_id: 's2', scope: 'league', player_id: 'q1', called_up: 5, goals: 2, assists: 1 },
   ];
 
+  // «Tengo un código» on the web (join links): one demo code per kind besides the team codes.
+  const codes = {
+    'LIG-1111': { kind: 'league_team', name: 'Atlético Sur', leagueName: 'Liga Local', season: '2026-27', linked: false, colour: '#2E7D32' },
+    'CLB-2222': { kind: 'club', name: 'CD Riverside', colour: '#00695C' },
+    'COA-3333': { kind: 'coach', teamId: 't2', clubName: 'CD Riverside', category: 'Veteranos', colour: '#1565C0' },
+    'HEL-4444': { kind: 'helper', leagueName: 'Liga Local', season: '2026-27' },
+    'ARB-5555': { kind: 'referee', leagueName: 'Liga Local', season: '2026-27' },
+    'PRE-6666': { kind: 'handover', role: 'club_president', name: 'CD Riverside', season: '', status: 'pending' },
+    'ORG-7777': { kind: 'handover', role: 'league_organiser', name: 'Liga Norte', season: '2026-27', status: 'expired' },
+  };
+  const redeemed = [];
   const later = (v) => new Promise((r) => setTimeout(() => r(structuredClone(v)), 60));
   const kitsOf = (teamId) => new Map(kits.filter((k) => k.team_id === teamId).map((k) => [k.id, k.name]));
   const teamOf = (id) => { const r = teams.find((x) => x.id === id); return r ? map.team(r, seasons.find((s) => s.team_id === id && s.is_active)?.name ?? '') : null; };
@@ -108,9 +121,37 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
       if (!code) return { kind: 'bad_format' };
       if (code === 'ROO-1234') return later({ kind: 'team', code, team: teamOf('t1') });
       if (code === 'NOR-4821') return later({ kind: 'team', code, team: { ...map.team({ id: 't8', name: 'UD Norte', club_colour: '#6A1B9A', league: 'Liga Local' }), seasonName: '2026-27' } });
-      if (code === 'LIG-1111') return later({ kind: 'other', code });
+      const other = codes[code];
+      if (other && !other.spent) return later({ ...other, code });
       return later({ kind: 'none', code });
     },
+    /** Same refusals and results as the RPCs (join_club_coach, join_club, join_league_helper / _referee, claim_handover, claim_league_team). */
+    async redeem(found, extra = {}) {
+      if (offline) throw refuse('TypeError: Failed to fetch', 'network');
+      const c = codes[found.code];
+      if (!c || c.spent) throw refuse('invalid code', 'unknown_code');
+      if (c.kind === 'handover' && c.status !== 'pending') throw refuse(`handover_${c.status}`, `handover_${c.status}`);
+      redeemed.push({ kind: c.kind, code: found.code, extra });
+      if (c.kind === 'coach') {
+        if (!members.some((m) => m.team_id === c.teamId && m.status === 'active')) members.push({ team_id: c.teamId, user_id: user.id, player_id: null, status: 'active' });
+        return later({ teamId: c.teamId });
+      }
+      if (c.kind === 'helper' || c.kind === 'referee' || c.kind === 'handover') c.spent = true;
+      if (c.kind === 'handover') c.status = 'used';
+      if (c.kind === 'league_team') {
+        c.linked = true;
+        const teamId = extra.linkTeamId ?? 't-new';
+        if (!extra.linkTeamId) {
+          teams.push({ id: teamId, name: extra.newTeamName?.trim() || c.name, club_colour: '#2E7D32', league: c.leagueName, timezone: ZONE, currency: 'EUR', reminder_weekday: 1, ground: '', ground_address: '', ground_url: null });
+          members.push({ team_id: teamId, user_id: user.id, player_id: null, status: 'active' });
+        }
+        return later({ teamId });
+      }
+      return later(c.kind === 'handover' ? { entityId: 'c-demo' } : {});
+    },
+    async myAdminTeams() { return later(empty ? [] : [{ id: 't1', name: 'CD Roots', hasDays: true }]); },
+    /** What the demo redeemed (tests). */
+    redeemed() { return structuredClone(redeemed); },
     async joinTeam(found) {
       if (!members.some((m) => m.team_id === found.team.id)) members.push({ team_id: found.team.id, user_id: user.id, player_id: null, status: 'pending' });
       pendingNames[found.team.id] = { name: found.team.name, colour: found.team.colour };
@@ -175,6 +216,14 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     async setReportMvp(fixtureId, person) { referee.write(); referee.setMvp(fixtureId, person); return later(null); },
     async addGuest(fixtureId, side, name, number) { referee.write(); return later(referee.addGuest(fixtureId, side, name, number)); },
     async deleteGuest(guestId) { referee.write(); referee.deleteGuest(guestId); return later(null); },
+
+    // ---- Votaciones (0057) ----
+    async votes(ctx) { return later(empty ? [] : polls.votesFor(ctx.team.id).map((r) => votesLogic.vote(r, ctx.team.timezone))); },
+    async castVote(voteId, choice) { polls.write(); polls.cast(voteId, choice); return later(null); },
+    async voteVoters(voteId) { return later(polls.voters(voteId)); },
+    async leagueAsks(ctx) { return later(empty ? [] : polls.asks().filter((r) => r.team_id === ctx.team.id).map((r) => votesLogic.ask(r, ctx.team.timezone))); },
+    async castLeagueVote(voteId, leagueTeamId, choice) { polls.write(); polls.castLeague(voteId, leagueTeamId, choice); return later(null); },
+    async answerPoll(pollId, leagueTeamId, canPlay, note) { polls.write(); polls.answer(pollId, leagueTeamId, canPlay, note); return later(null); },
   };
 }
 
@@ -363,6 +412,132 @@ function demoReferee({ now, zone, clock, offline }) {
       }
     }
   }
+}
+
+/**
+ * The demo «Votaciones» of CD Roots (t1), where Sam Carter (u-me) is a player, the team's directiva and the delegate
+ * who speaks for it in «Liga Local»: an open vote he has not voted, one he voted (counts shown), a closed one with
+ * results and a minimum turnout, a club vote, a directiva vote he sees names of; and league asks: an open secret vote,
+ * a closed one with totals, an open poll to answer and an answered one. The writes apply 0057's checks.
+ */
+function demoVotes({ now, zone, clock, offline, players: rows }) {
+  const hour = 3_600_000, dayMs = 24 * hour;
+  const t0 = Math.floor(now.getTime() / hour) * hour;
+  const at = (ms) => new Date(ms).toISOString();
+  const today = zoned(now, zone).date;
+  const ME = 'u-me';
+  // The electorate: player users of t1 (u-me is p1), plus its staff (u-me is also the directiva).
+  const playerUsers = () => rows.filter((p) => p.team_id === 't1' && !p.is_staff).map((p, i) => ({ id: i === 0 ? ME : `u-${p.id}`, name: p.name }));
+  const staffUsers = () => [{ id: ME, name: 'Sam Carter' }, { id: 'u-coach', name: 'Míster Roots' }, { id: 'u-treas', name: 'Ana Ruiz' }, { id: 'u-board', name: 'Elena Prieto' }];
+  const electorateOf = (v) => (v.audience === 'staff' ? staffUsers() : v.audience === 'players' ? playerUsers()
+    : [...playerUsers(), ...staffUsers().filter((s) => s.id !== ME)]);
+  // ballots: user id → 0-based choice, as vote_ballots.
+  const ballots = (pairs) => new Map(pairs);
+  const someone = (n, choices) => playerUsers().slice(1, n + 1).map((u, i) => [u.id, choices[i % choices.length]]);
+  const votes = [
+    { id: 'v1', club_id: null, team_id: 't1', audience: 'players', question: '¿Cambiamos la equipación de la próxima temporada a rayas?',
+      options: ['Sí', 'No', 'Abstención'], closes_at: t0 + 3 * dayMs, min_participation: 60, created_by: 'u-coach', creator_name: 'Míster Roots',
+      created_at: t0 - 2 * dayMs, manages: false, ballots: ballots(someone(6, [0, 0, 1, 0, 2, 1])) },
+    { id: 'v2', club_id: null, team_id: 't1', audience: 'team', question: '¿Qué día hacemos la cena de Navidad?',
+      options: ['Viernes 19', 'Sábado 20', 'Domingo 21'], closes_at: t0 + 5 * dayMs, min_participation: null, created_by: 'u-p8', creator_name: 'Pablo Gil',
+      created_at: t0 - dayMs, manages: false, ballots: ballots([[ME, 1], ...someone(9, [1, 0, 1, 1, 2, 0, 1, 1, 0])]) },
+    { id: 'v3', club_id: 'c1', team_id: null, audience: 'players', question: '¿Organizamos un torneo de verano del club en julio?',
+      options: ['Sí, en julio', 'Mejor en junio', 'No'], closes_at: t0 + 9 * dayMs, min_participation: null, created_by: 'u-pres', creator_name: 'Presidencia Roots',
+      created_at: t0 - dayMs, manages: false, ballots: ballots(someone(4, [0, 1, 0, 2])) },
+    { id: 'v4', club_id: null, team_id: 't1', audience: 'staff', question: '¿Fichamos un entrenador de porteros?',
+      options: ['Sí', 'No'], closes_at: t0 + 2 * dayMs, min_participation: 75, created_by: 'u-coach', creator_name: 'Míster Roots',
+      created_at: t0 - 3 * dayMs, manages: true, ballots: ballots([[ME, 0], ['u-coach', 0], ['u-treas', 1]]) },
+    { id: 'v5', club_id: null, team_id: 't1', audience: 'players', question: '¿Entrenamos también los jueves?',
+      options: ['Sí', 'No'], closes_at: t0 - 4 * dayMs, min_participation: 60, created_by: 'u-coach', creator_name: 'Míster Roots',
+      created_at: t0 - 11 * dayMs, manages: false, ballots: ballots([[ME, 0], ...someone(8, [0, 1, 0, 0, 1, 0, 0, 1])]) },
+    { id: 'v6', club_id: null, team_id: 't1', audience: 'players', question: '¿Cambiamos el entreno del martes a las 21:00?',
+      options: ['Sí', 'No'], closes_at: t0 - 9 * dayMs, min_participation: 75, created_by: 'u-coach', creator_name: 'Míster Roots',
+      created_at: t0 - 16 * dayMs, manages: false, ballots: ballots(someone(5, [1, 0, 1, 1, 0])) },
+  ];
+  const teamName = { t1: 'CD Roots' };
+  const voteOf = (id) => votes.find((v) => v.id === id);
+  const isOpen = (v) => v.closes_at > clock();
+  const counted = (v) => { const ids = new Set(electorateOf(v).map((u) => u.id)); return [...v.ballots].filter(([u]) => ids.has(u)); };
+
+  // League asks of «Liga Local» (league team lt1 = CD Roots, linked to t1; 14 teams).
+  const lt = { id: 'lt1', name: 'CD Roots', team_id: 't1', league_id: 'LL', league_name: 'Liga Local', team_count: 14 };
+  const day = (n) => addDays(today, n);
+  const leagueVotes = [
+    { id: 'lv1', question: '¿Adelantamos el inicio de la segunda vuelta al 10 de enero?', abstention: true, closes_at: t0 + 4 * dayMs, cast: false, tally: [4, 2, 1] },
+    { id: 'lv2', question: '¿Jugamos la copa de liga entre semana?', abstention: false, closes_at: t0 - 3 * dayMs, cast: true, tally: [9, 3, 0] },
+  ];
+  const leaguePolls = [
+    { id: 'lp1', question: '¿Podéis jugar el fin de semana del 20 de diciembre?', date_from: day(11), date_to: day(12), matchday: 12, answer: null },
+    { id: 'lp2', question: '¿Podéis jugar el puente de enero?', date_from: day(25), date_to: day(27), matchday: null, answer: { can_play: false, note: 'Torneo del club' } },
+  ];
+
+  return {
+    write() { if (offline) throw refuse('TypeError: Failed to fetch', 'network'); },
+    /** votes_for('team', t1): counts only after voting, once closed, or for whoever manages it. */
+    votesFor(teamId) {
+      if (teamId !== 't1') return [];
+      const rows = votes.map((v) => {
+        const elect = electorateOf(v), inAudience = elect.some((u) => u.id === ME), cast = counted(v);
+        const mine = v.ballots.has(ME) && inAudience ? v.ballots.get(ME) : null;
+        const open = isOpen(v);
+        return {
+          id: v.id, club_id: v.club_id, team_id: v.team_id, team_name: v.team_id ? teamName[v.team_id] ?? '' : null, audience: v.audience,
+          question: v.question, options: v.options, closes_at: at(v.closes_at), is_open: open, min_participation: v.min_participation,
+          created_by: v.created_by, creator_name: v.creator_name, created_at: at(v.created_at), can_vote: inAudience && open, my_choice: mine,
+          voted: cast.length, electorate: elect.length,
+          counts: v.manages || !open || mine != null ? v.options.map((_, i) => cast.filter(([, c]) => c === i).length) : null,
+          sees_names: v.manages,
+        };
+      });
+      // Open first (closing soonest first), then closed (latest first), as the RPC orders them.
+      return rows.sort((a, b) => (a.is_open !== b.is_open ? (a.is_open ? -1 : 1) : a.is_open ? a.closes_at.localeCompare(b.closes_at) : b.closes_at.localeCompare(a.closes_at)));
+    },
+    /** cast_vote: only the audience, only while open, a valid option; changed until it closes. */
+    cast(voteId, choice) {
+      const v = voteOf(voteId);
+      if (!v || !electorateOf(v).some((u) => u.id === ME)) throw refuse('not allowed: vote', 'not_allowed');
+      if (!isOpen(v)) throw refuse('vote_closed');
+      if (!Number.isInteger(choice) || choice < 0 || choice >= v.options.length) throw refuse('invalid vote');
+      v.ballots.set(ME, choice);
+    },
+    /** vote_voters: the creator and the directiva only; everybody of the electorate, voted or not. */
+    voters(voteId) {
+      const v = voteOf(voteId);
+      if (!v || !v.manages) throw refuse('not allowed: vote', 'not_allowed');
+      return electorateOf(v).map((u) => ({ user_id: u.id, name: u.name, choice: v.ballots.has(u.id) ? v.ballots.get(u.id) : null, voted_at: null }))
+        .sort((a, b) => (a.choice ?? 99) - (b.choice ?? 99) || a.name.localeCompare(b.name));
+    },
+    /** my_league_asks(): totals only once a vote closed; the ballot never says which team cast it. */
+    asks() {
+      const base = { league_id: lt.league_id, league_name: lt.league_name, league_team_id: lt.id, league_team_name: lt.name, team_id: lt.team_id, team_count: lt.team_count };
+      return [
+        ...leagueVotes.map((v) => ({ ...base, kind: 'vote', id: v.id, question: v.question, abstention: v.abstention, closes_at: at(v.closes_at),
+          date_from: null, date_to: null, matchday: null, is_open: v.closes_at > clock(), answered: v.cast, can_play: null, note: '',
+          counts: v.closes_at > clock() ? null : [...v.tally] })),
+        ...leaguePolls.map((p) => ({ ...base, kind: 'poll', id: p.id, question: p.question, abstention: null, closes_at: null,
+          date_from: p.date_from, date_to: p.date_to, matchday: p.matchday, is_open: true, answered: !!p.answer,
+          can_play: p.answer?.can_play ?? null, note: p.answer?.note ?? '', counts: null })),
+      ];
+    },
+    /** cast_league_vote: whoever speaks for the team, while open, a valid choice, once (final). */
+    castLeague(voteId, leagueTeamId, choice) {
+      const v = leagueVotes.find((x) => x.id === voteId);
+      if (!v || leagueTeamId !== lt.id) throw refuse('not allowed: league vote', 'not_allowed');
+      if (v.closes_at <= clock()) throw refuse('vote_closed');
+      if (!Number.isInteger(choice) || choice < 0 || choice > (v.abstention ? 2 : 1)) throw refuse('invalid vote');
+      if (v.cast) throw refuse('already_voted');
+      v.cast = true;
+      v.tally[choice] += 1;
+    },
+    /** answer_league_poll: while open, Puede / No puede and a note of at most 140; changed until it closes. */
+    answer(pollId, leagueTeamId, canPlay, note) {
+      const p = leaguePolls.find((x) => x.id === pollId);
+      if (!p || leagueTeamId !== lt.id) throw refuse('not allowed: league poll', 'not_allowed');
+      if (p.date_to < zoned(new Date(clock()), zone).date) throw refuse('poll_closed');
+      if (typeof canPlay !== 'boolean' || !votesLogic.noteOk(note)) throw refuse('invalid poll');
+      p.answer = { can_play: canPlay, note: String(note ?? '').trim() };
+    },
+  };
 }
 
 /** set_league_report_period's check of a step against the match's periods; null when out of turn. */

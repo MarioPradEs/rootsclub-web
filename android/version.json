@@ -1,7 +1,7 @@
 {
-  "versionCode": 14,
-  "versionName": "0.0.13",
+  "versionCode": 15,
+  "versionName": "0.0.14",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Fútbol sala 5 vs 5: pista celeste, faltas acumuladas, tiempos muertos y expulsión de 2 minutos."
+  "notes": "Panel de gestión, votaciones y consultas de disponibilidad, y enlaces para entrar con código desde la web."
 }

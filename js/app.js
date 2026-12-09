@@ -2,6 +2,8 @@
 import { detect, load, setLang, lang, t } from './i18n.js';
 import * as RF from './logic/referee.js';
 import * as RUI from './referee-ui.js';
+import * as V from './logic/votes.js';
+import * as VUI from './votes-ui.js';
 import { createBackend } from './backend.js';
 import * as R from './logic/replies.js';
 import { zoned, shortTime, relativeDay, timeText, formatDate } from './logic/time.js';
@@ -9,6 +11,9 @@ import { formatMoney } from './logic/money.js';
 import { compactCode, normaliseCode, codeFromInput, parseShirtNumber, CODE_LENGTH } from './logic/code.js';
 import { where, mapsUrl, squadByLine, sumNumbers } from './logic/mapping.js';
 import { versionFile, parseAndroidVersion, isIosAgent } from './logic/android.js';
+import * as J from './logic/join.js';
+import * as JUI from './join-ui.js';
+import { WEB_VERSION, updateDue, bannerState, shouldReload } from './logic/version.js';
 import {
   esc, attr, ICON, shield, kindLabel, dayTitle, versus, timeLine, statusTag, replyPill, replyButtons,
   dateBadge, longDate, shortDate, topBar, empty, loading,
@@ -22,7 +27,12 @@ const root = document.getElementById('app');
 const S = {
   backend: null, user: undefined, age: null, underAge: false, ageSaving: false, ageFailed: false,
   android: undefined, ctx: new Map(), view: null, token: 0, lastKey: '', pollTimer: null, tick: null, acta: null,
-  code: { raw: '', result: null, searching: false, joining: false, error: '' },
+  votes: { teamId: null, list: [], asks: [], editing: new Set(), busy: false },
+  code: { raw: '', result: null, searching: false, joining: false, error: '', fromLink: false },
+  /** A message for the lobby after a code was redeemed ({ text }). */
+  notice: null,
+  /** «Hay una versión nueva»: the waiting service worker, «Luego» pressed, «Actualizar» pressed. */
+  update: { waiting: null, dismissed: false, asked: false, reloaded: false, lastCheck: 0 },
   del: { typed: '', busy: false, error: '' },
 };
 
@@ -30,6 +40,8 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
+/** A join link's code, kept in this tab across the Google sign-in. */
+const pending = J.pendingCode((() => { try { return window.sessionStorage; } catch { return null; } })());
 
 // ---------- Theme ----------
 
@@ -87,6 +99,14 @@ async function render() {
     if (token !== S.token) return;
   }
   if (!S.age) { setClub(ROOTS_RED); return show(token, ageGate(), 'age'); }
+  const linkCode = pending.load();
+  if (linkCode) {
+    // Signed in with a join link waiting: «Tengo un código» looks it up (the code stays typed if anything fails).
+    pending.clear();
+    S.code = { raw: linkCode, result: null, searching: false, joining: false, error: '', fromLink: true };
+    lookup(linkCode);
+    if (location.hash !== '#/code') { location.hash = '#/code'; return; }
+  }
   const route = parseRoute();
   const key = `${route.name}:${route.teamId ?? ''}:${route.dayId ?? route.sub ?? ''}`;
   if (key !== S.lastKey) show(token, loading());
@@ -167,6 +187,7 @@ function welcome() {
       <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
       <span>${esc(t('welcome_google'))}</span></button>
     <p class="note">${esc(t('welcome_google_note'))}</p>
+    ${pending.load() ? JUI.waitingCard(pending.load(), { ua: navigator.userAgent, apkUrl: S.android?.url }) : ''}
     ${androidBlock(true)}
     <div class="lang-switch">${langButtons()}</div>
   </main>`;
@@ -208,7 +229,7 @@ function androidBlock(dark = false) {
   if (!v) return '';
   if (isIos()) return `<p class="android-block${dark ? ' on-dark' : ''}">${esc(t('web_iphone_hint'))}</p>`;
   return `<div class="android-block${dark ? ' on-dark' : ''}"><a class="btn block" href="${attr(v.url)}" download>${esc(t('web_android_download', v.versionName))}</a>
-    <small>${esc(t('web_android_hint'))}</small></div>`;
+    <small>${esc(t('web_android_hint'))}</small><small class="web-only-note">${esc(t('web_only_iphone'))}</small></div>`;
 }
 const standalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
 
@@ -231,6 +252,7 @@ const PAGES = {
     const nothing = !sp.teams.length && !refLeagues.length;
     return `${topBar({ title: t('lobby_title'), account: true })}
       <main class="page">
+        ${S.notice ? `<div class="hint notice" role="status"><p>${esc(S.notice.text)}</p><button type="button" class="link" data-act="notice-close">${esc(t('web_notice_close'))}</button></div>` : ''}
         ${install}
         ${active.length ? `<div class="quick">
           <a class="quick-card" href="#/agenda">${ICON.agenda}<span>${esc(t('lobby_agenda'))}</span></a>
@@ -250,8 +272,9 @@ const PAGES = {
     let status = '';
     if (c.searching) status = `<p class="muted" role="status">${esc(t('join_searching'))}</p>`;
     else if (r?.kind === 'bad_format') status = `<p class="error" role="alert">${esc(t('join_bad_format'))}</p>`;
-    else if (r?.kind === 'none') status = `<p class="error" role="alert">${esc(t('join_not_found', r.code))}</p>`;
+    else if (r?.kind === 'none') status = `<p class="error" role="alert">${esc(c.fromLink ? t('web_link_dead') : t('join_not_found', r.code))}</p>`;
     else if (r?.kind === 'other') status = `<p class="neutral" role="status">${esc(t('web_code_android'))}</p>`;
+    else if (r && r.kind !== 'team' && r.kind !== 'bad_format') status = JUI.foundCard(r, c);
     else if (r?.kind === 'team') {
       const sp = await S.backend.spaces(S.user.id);
       if (token !== S.token) return null;
@@ -280,6 +303,7 @@ const PAGES = {
           <input id="code-input" class="code-input" value="${attr(c.raw)}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="TRI-4827" aria-describedby="code-hint">
           <small id="code-hint">${esc(t('join_code_hint'))}</small></label>
         <div id="code-status" aria-live="polite">${status}</div>
+        <p class="note">${esc(t('web_more_in_android'))}</p>
       </main>`;
   },
 
@@ -346,6 +370,7 @@ const PAGES = {
       <button type="button" class="btn block" data-act="signout">${esc(t('sign_out'))}</button>
       ${S.android ? `<section class="card">${isIos() ? '' : `<p class="label">${esc(t('web_android_title'))}</p>`}${androidBlock()}</section>` : ''}
       <a class="danger-link" href="#/me/delete"><b>${esc(t('delete_account_title'))}</b><small>${esc(t('delete_account_hint'))}</small></a>
+      <p class="note web-version">${esc(t('web_version', WEB_VERSION))}</p>
     </main>`;
   },
 
@@ -368,8 +393,10 @@ const PAGES = {
     const ctx = await teamCtx(route.teamId);
     if (!ctx) return null;
     setClub(ctx.team.colour);
-    const [data, account] = await Promise.all([S.backend.days(ctx), S.backend.myAccount(ctx).catch(() => null)]);
+    const [data, account, votes, asks] = await Promise.all([S.backend.days(ctx), S.backend.myAccount(ctx).catch(() => null),
+      S.backend.votes(ctx).catch(() => []), S.backend.leagueAsks(ctx).catch(() => [])]);
     if (token !== S.token) return null;
+    const voting = V.pending(votes, V.asksFor(asks, ctx.team.id));
     const now = nowIn(ctx.team), today = now.slice(0, 10);
     const base = { teamId: ctx.team.id, now, playerId: ctx.playerId, frozen: ctx.frozen };
     const card = (d) => dayCard(d, { ...base, reply: data.replies[d.id], calledUp: data.calledUp.has(d.id) });
@@ -392,12 +419,29 @@ const PAGES = {
     return teamShell(ctx, 'home', `
       ${!ctx.playerId ? `<p class="banner soft">${esc(t('web_no_player'))}</p>` : ''}
       ${owed}
+      ${VUI.homeTodo(ctx.team.id, voting)}
       ${next ? `<h2 class="label">${esc(t('home_next_match'))}</h2>${nextCard}` : ''}
       ${todo.length ? `<h2 class="label">${esc(t('home_to_answer'))}</h2><div class="days">${todo.map(card).join('')}</div>` : ''}
       ${answered.length ? `<h2 class="label">${esc(t('home_your_replies'))}</h2><div class="days">${answered.map(card).join('')}</div>` : ''}
       <h2 class="label">${esc(t('home_coming_days'))}</h2>
       ${rest.length ? `<div class="days">${rest.map(card).join('')}</div>` : empty(t('home_nothing_coming'))}
-      ${coming.length > 4 ? `<a class="link" href="#/t/${attr(ctx.team.id)}${showAll ? '' : '?all=1'}">${esc(showAll ? t('home_see_less') : t('home_see_more', coming.length - 4))}</a>` : ''}`);
+      ${coming.length > 4 ? `<a class="link" href="#/t/${attr(ctx.team.id)}${showAll ? '' : '?all=1'}">${esc(showAll ? t('home_see_less') : t('home_see_more', coming.length - 4))}</a>` : ''}
+      ${VUI.votesRow(ctx.team.id, voting)}`);
+  },
+
+  /** «Votaciones»: the team's and its club's votes, then «De la liga» for whoever speaks for the team (0057). */
+  async team_votes(route, token) {
+    const ctx = await teamCtx(route.teamId);
+    if (!ctx) return null;
+    setClub(ctx.team.colour);
+    const [votes, asks] = await Promise.all([S.backend.votes(ctx), S.backend.leagueAsks(ctx)]);
+    if (token !== S.token) return null;
+    const st = S.votes;
+    if (st.teamId !== ctx.team.id) { st.teamId = ctx.team.id; st.editing = new Set(); }
+    st.list = V.sortVotes(votes);
+    st.asks = V.asksFor(asks, ctx.team.id);
+    return teamShell(ctx, 'home', `<button type="button" class="back-link" data-act="back" data-team="${attr(ctx.team.id)}">${ICON.back}<span>${esc(t('web_back'))}</span></button>
+      ${VUI.votesBody({ votes: st.list, asks: st.asks, editing: st.editing, busy: st.busy })}`);
   },
 
   async team_calendar(route, token) {
@@ -845,6 +889,65 @@ async function onReply(btn) {
   render();
 }
 
+// ---------- Votaciones ----------
+
+const voteRefusal = (e) => (e?.kind === 'network' ? t('backend_error_network') : t(V.refusal(e?.detail) ?? (e?.kind === 'not_allowed' ? 'vote_error_not_allowed' : 'backend_error_unknown')));
+
+/** One vote write: buttons off meanwhile, a toast, then the list read again (keeps the scroll). */
+async function votesWrite(action, okText) {
+  if (S.votes.busy) return;
+  S.votes.busy = true;
+  root.querySelectorAll('[data-act="vote-cast"], [data-act="league-vote"], .poll-form button').forEach((b) => { b.disabled = true; });
+  try {
+    await action();
+    toast(okText, 'ok');
+    return true;
+  } catch (e) {
+    toast(voteRefusal(e), 'error');
+    return false;
+  } finally {
+    S.votes.busy = false;
+    await render();
+  }
+}
+
+/** Tap an option: cast_vote (changed until it closes); tapping my current choice does nothing. */
+function onVoteCast(el) {
+  const v = S.votes.list.find((x) => x.id === el.dataset.vote);
+  const choice = Number(el.dataset.choice);
+  if (!v?.canVote || v.myChoice === choice) return;
+  votesWrite(() => S.backend.castVote(v.id, choice), t('web_vote_saved'));
+}
+
+/** A league vote is secret and final: confirm «¿Votar «A favor» por CD Roots?» first. */
+function onLeagueVote(el) {
+  const a = S.votes.asks.find((x) => x.id === el.dataset.vote && x.leagueTeamId === el.dataset.lt);
+  const choice = Number(el.dataset.choice);
+  if (!a?.isOpen || a.answered) return;
+  if (!confirm(t('league_vote_confirm', t(V.LEAGUE_CHOICE_KEYS[choice]), a.leagueTeamName))) return;
+  votesWrite(() => S.backend.castLeagueVote(a.id, a.leagueTeamId, choice), t('web_vote_saved'));
+}
+
+function onPollSubmit(form) {
+  const a = S.votes.asks.find((x) => x.id === form.dataset.poll && x.leagueTeamId === form.dataset.lt);
+  if (!a?.isOpen) return;
+  const picked = form.querySelector('input[name="can"]:checked');
+  const err = form.querySelector('.error');
+  const note = form.note.value.trim();
+  if (!picked) { err.hidden = false; err.textContent = t('web_poll_pick'); return; }
+  if (!V.noteOk(note)) return;
+  votesWrite(async () => { await S.backend.answerPoll(a.id, a.leagueTeamId, picked.value === '1', note); S.votes.editing.delete(a.id); }, t('web_poll_saved'));
+}
+
+/** «Quién ha votado»: vote_voters() is only called when the server said I see names. */
+async function onVoters(el) {
+  const v = S.votes.list.find((x) => x.id === el.dataset.vote);
+  if (!v?.seesNames) return;
+  let rows;
+  try { rows = await S.backend.voteVoters(v.id); } catch (e) { toast(voteRefusal(e), 'error'); return; }
+  sheet(() => VUI.votersSheet(v, rows), () => {});
+}
+
 // ---------- Code screen ----------
 
 let codeTimer = null;
@@ -860,20 +963,86 @@ function onCodeInput(input) {
     if (status) status.innerHTML = `<p class="error" role="alert">${esc(t('join_bad_format'))}</p>`;
     return;
   }
-  codeTimer = setTimeout(async () => {
-    S.code.searching = true;
-    if (status) status.innerHTML = `<p class="muted" role="status">${esc(t('join_searching'))}</p>`;
-    try {
-      S.code.result = await S.backend.lookupCode(compact);
-    } catch (e) {
-      S.code.result = null;
-      toast(errorText(e), 'error');
+  S.code.fromLink = false;
+  codeTimer = setTimeout(() => lookup(compact, true), 250);
+}
+
+/** Looks a complete code up (typed or from a join link); a league team code also loads the claim form. */
+async function lookup(code, refocus = false) {
+  S.code.searching = true;
+  const status = document.getElementById('code-status');
+  if (status) status.innerHTML = `<p class="muted" role="status">${esc(t('join_searching'))}</p>`;
+  try {
+    const r = await S.backend.lookupCode(code);
+    if (r.kind === 'league_team' && !r.linked) {
+      const adminTeams = await S.backend.myAdminTeams(S.user.id).catch(() => []);
+      S.code.league = { contactName: S.user.name, phone: '', adminTeams, choice: adminTeams.length ? `link:${adminTeams[0].id}` : 'new', newTeamName: r.name };
     }
-    S.code.searching = false;
-    await render();
-    const again = document.getElementById('code-input');
-    if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
-  }, 250);
+    S.code.result = r;
+  } catch (e) {
+    S.code.result = null;
+    toast(errorText(e), 'error');
+  }
+  S.code.searching = false;
+  if (parseRoute().name !== 'code') return;
+  await render();
+  if (!refocus) return;
+  const again = document.getElementById('code-input');
+  if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+}
+
+/** After a code was redeemed: the lobby (or the space it opened) says what happened. */
+function joined(found, result) {
+  const o = J.outcome(found, result);
+  S.code = { raw: '', result: null, searching: false, joining: false, error: '', fromLink: false };
+  S.ctx.clear();
+  S.notice = o.key ? { text: t(o.key, ...o.args) } : null;
+  if (o.go !== '#/') toast(S.notice?.text ?? '', 'ok');
+  go(o.go);
+}
+
+function redeemRefusal(e, found) {
+  if (e?.kind === 'unknown_code') return S.code.fromLink ? t('web_link_dead') : t('join_not_found', found.code);
+  if (e?.kind?.startsWith?.('handover_')) return t(`web_${e.kind}`);
+  return errorText(e);
+}
+
+/** One button codes: coach, club staff, helper, referee, handover. */
+async function onRedeem() {
+  const r = S.code.result;
+  if (!r || S.code.joining) return;
+  S.code.joining = true; S.code.error = '';
+  await render();
+  try {
+    joined(r, await S.backend.redeem(r));
+  } catch (e) {
+    S.code.joining = false;
+    S.code.error = redeemRefusal(e, r);
+    render();
+  }
+}
+
+/** The league team claim (claim_league_team), checked first like Android's LeagueClaimUi. */
+async function onLeagueClaim(form) {
+  const r = S.code.result;
+  if (!r || S.code.joining) return;
+  const choice = form.choice?.value ?? 'new';
+  const f = { ...S.code.league, contactName: form.contact.value, phone: form.phone.value, choice, newTeamName: form.newName.value };
+  S.code.league = f;
+  const linkTeamId = choice.startsWith('link:') ? choice.slice(5) : null;
+  const problem = J.claimProblem({ contactName: f.contactName, phone: f.phone, choice: linkTeamId ? 'link' : 'new', linkTeamId, newTeamName: f.newTeamName });
+  if (problem) { S.code.error = t(problem === 'name' ? 'web_league_bad_name' : 'web_league_bad_contact'); return render(); }
+  const team = f.adminTeams?.find((x) => x.id === linkTeamId);
+  if (team?.hasDays && !confirm(t('web_league_link_days', team.name))) return;
+  S.code.joining = true; S.code.error = '';
+  await render();
+  try {
+    joined(r, await S.backend.redeem(r, { contactName: f.contactName, phone: J.normalisePhone(f.phone), linkTeamId, newTeamName: linkTeamId ? null : f.newTeamName }));
+  } catch (e) {
+    S.code.joining = false;
+    S.code.error = redeemRefusal(e, r);
+    render();
+  }
 }
 
 async function onJoin(form) {
@@ -887,11 +1056,10 @@ async function onJoin(form) {
   await render();
   try {
     await S.backend.joinTeam(r, name, num.value);
-    S.code = { raw: '', result: null, searching: false, joining: false, error: '' };
-    go('#/');
+    joined(r, {});
   } catch (e) {
     S.code.joining = false;
-    S.code.error = e?.kind === 'unknown_code' ? t('join_not_found', r.code) : errorText(e);
+    S.code.error = redeemRefusal(e, r);
     render();
   }
 }
@@ -914,6 +1082,8 @@ root.addEventListener('click', async (e) => {
   if (act === 'signout') { if (!confirm(t('sign_out_confirm'))) return; await S.backend.signOut(); return afterSignOut(); }
   if (act === 'signout-now') { await S.backend.signOut(); return afterSignOut(); }
   if (act === 'install-ok') { store.set('install_hint', 'done'); return render(); }
+  if (act === 'notice-close') { S.notice = null; return render(); }
+  if (act === 'redeem') return onRedeem();
   if (act === 'age-under') { S.underAge = true; return render(); }
   if (act === 'age-back') { S.underAge = false; return render(); }
   if (act === 'age-continue') {
@@ -935,6 +1105,10 @@ root.addEventListener('click', async (e) => {
   if (act === 'acta-mvp') return mvpDialog();
   if (act === 'acta-guest') return guestDialog(el.dataset.side);
   if (act === 'acta-guest-del') return onGuestDelete(el.dataset.id);
+  if (act === 'vote-cast') return onVoteCast(el);
+  if (act === 'league-vote') return onLeagueVote(el);
+  if (act === 'vote-voters') return onVoters(el);
+  if (act === 'poll-change') { S.votes.editing.add(el.dataset.poll); return render(); }
   if (act === 'acta-retry') { const again = S.acta?.failed; if (again) actaWrite(again); return; }
   if (act === 'delete') {
     S.del.busy = true; S.del.error = ''; render();
@@ -963,6 +1137,8 @@ root.addEventListener('input', (e) => {
 
 root.addEventListener('submit', (e) => {
   if (e.target.id === 'join-form') { e.preventDefault(); onJoin(e.target); }
+  if (e.target.id === 'league-form') { e.preventDefault(); onLeagueClaim(e.target); }
+  if (e.target.dataset.poll) { e.preventDefault(); onPollSubmit(e.target); }
 });
 
 function afterSignOut() {
@@ -972,9 +1148,65 @@ function afterSignOut() {
 }
 
 // Leaving a screen closes its open sheet (a report line dialog belongs to the report it was opened on).
-window.addEventListener('hashchange', () => { document.querySelectorAll('dialog.sheet').forEach((d) => { d.close(); d.remove(); }); render(); });
+window.addEventListener('hashchange', () => { document.querySelectorAll('dialog.sheet').forEach((d) => { d.close(); d.remove(); }); showUpdate(); render(); });
 // No realtime on the web yet: read again whenever the app comes back to the front.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.user) { S.ctx.clear(); render(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  checkUpdate();
+  if (S.user) { S.ctx.clear(); render(); }
+});
+
+// ---------- New web version ----------
+
+let swReg = null;
+
+/** registration.update() on load and when the tab comes back, at most every 30 min. */
+function checkUpdate() {
+  if (!swReg || !updateDue(S.update.lastCheck, Date.now())) return;
+  S.update.lastCheck = Date.now();
+  swReg.update().catch(() => {});
+}
+
+/** The banner lives outside #app (renders never wipe it); on an open acta it never offers to reload. */
+function showUpdate() {
+  let el = document.getElementById('update-banner');
+  const st = bannerState({ waiting: !!S.update.waiting, dismissed: S.update.dismissed, hash: location.hash });
+  if (!st.show) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'update-banner'; el.className = 'update-banner'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.innerHTML = `<p><b>${esc(t('web_update_title'))}</b>${st.canUpdate ? '' : `<small>${esc(t('web_update_after_acta'))}</small>`}</p>
+    <div class="row">${st.canUpdate ? `<button type="button" class="btn small primary" data-up="now">${esc(t('web_update_now'))}</button>` : ''}
+    <button type="button" class="btn small" data-up="later">${esc(t('web_update_later'))}</button></div>`;
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-up]');
+  if (!b) return;
+  if (b.dataset.up === 'later') { S.update.dismissed = true; return showUpdate(); }
+  if (!bannerState({ waiting: !!S.update.waiting, dismissed: false, hash: location.hash }).canUpdate) return;
+  S.update.asked = true;
+  S.update.waiting?.postMessage('SKIP_WAITING');
+});
+
+function waitingFound(worker) {
+  if (!worker || !navigator.serviceWorker.controller) return; // the very first install is not an update
+  S.update.waiting = worker; S.update.dismissed = false;
+  showUpdate();
+}
+
+async function registerWorker() {
+  try { swReg = await navigator.serviceWorker.register('sw.js'); } catch { return; }
+  waitingFound(swReg.waiting);
+  swReg.addEventListener('updatefound', () => {
+    const w = swReg.installing;
+    w?.addEventListener('statechange', () => { if (w.state === 'installed') waitingFound(swReg.waiting ?? w); });
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!shouldReload(S.update)) return;
+    S.update.reloaded = true;
+    location.reload();
+  });
+  checkUpdate();
+}
 
 // ---------- Start ----------
 
@@ -982,6 +1214,12 @@ async function start() {
   applyTheme();
   await load(detect());
   loadAndroid();
+  // A join link (?code=ABC-1234): kept for after sign-in and taken off the address before supabase-js reads it.
+  const invite = J.inviteFromSearch(location.search);
+  if (invite) {
+    pending.save(invite);
+    history.replaceState(null, '', location.pathname + J.withoutInvite(location.search) + location.hash);
+  }
   S.backend = await createBackend(location);
   if (!S.backend) return render();
   S.backend.onAuth((u) => {
@@ -991,7 +1229,9 @@ async function start() {
   });
   S.user = await S.backend.user();
   render();
-  if ('serviceWorker' in navigator && !S.backend.demo && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && !S.backend.demo && window.isSecureContext) registerWorker();
+  // Demo only: ?demo=1&update=1 shows the banner as if a new version were waiting (nothing is reloaded).
+  if (S.backend.demo && new URLSearchParams(location.search).has('update')) { S.update.waiting = { postMessage() {} }; showUpdate(); }
 }
 
 start();

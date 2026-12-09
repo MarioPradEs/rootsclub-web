@@ -369,3 +369,84 @@ dialog.sheet .chips .chip { min-height: 44px; }
 .g-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .g-side > .btn .ico { width: 18px; height: 18px; }
 .g-side > .note { margin: 0; }
+
+/* Votaciones (0057): team and club votes, league votes and availability polls */
+.vote-todo { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line);
+  border-left: 4px solid var(--club); border-radius: var(--r); }
+.vote-todo li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); font-weight: 600; font-size: 14px; }
+.vote-todo li:first-child { border-top: none; }
+.vote-todo li > span { flex: 1; min-width: 0; }
+.vote-todo .btn { flex: none; max-width: 45%; white-space: normal; line-height: 1.1; }
+.votes-row { margin-top: 6px; }
+.vote-card { gap: 10px; }
+.vote-card.closed { background: color-mix(in srgb, var(--surface) 70%, var(--bg)); }
+.vote-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vote-meta small { color: var(--muted); font-size: 12px; }
+.vote-meta .tag { white-space: normal; }
+.vote-q { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.3; }
+.vote-when { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.vote-when .ico { width: 16px; height: 16px; }
+.vote-opts { display: flex; flex-direction: column; gap: 6px; }
+.vote-opt { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: var(--r); background: var(--surface); text-align: left; width: 100%; font-weight: 600; }
+button.vote-opt { cursor: pointer; }
+button.vote-opt:disabled { cursor: default; opacity: .7; }
+.vote-opt .opt-fill { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--club) 14%, transparent); transition: width .3s; }
+.vote-opt.leader .opt-fill { background: color-mix(in srgb, var(--club) 24%, transparent); }
+.vote-opt.mine { border: 2px solid var(--club); padding: 7px 11px; }
+.vote-opt .opt-label { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.vote-opt .opt-count { position: relative; flex: none; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; }
+.vote-opt .opt-count b { font: 800 20px var(--head); }
+.vote-opt .opt-count small { color: var(--muted); font-size: 12px; }
+.ico.tick { width: 18px; height: 18px; color: var(--club-ink); stroke-width: 3; }
+.vote-mine { font-weight: 700; color: var(--club-ink); font-size: 14px; }
+.vote-turnout { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.vote-turnout .min { font-size: 13px; font-weight: 600; color: var(--muted); }
+.vote-turnout .min.reached { color: var(--ok); }
+.vote-turnout .min.missed { color: var(--no); }
+.vote-for { font-weight: 700; }
+.league-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.league-btns.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.league-btns .btn { padding: 4px 6px; font-size: 16px; line-height: 1.1; white-space: normal; }
+.league-btns .lv-0 { border-color: var(--ok); color: var(--ok); }
+.league-btns .lv-1 { border-color: var(--no); color: var(--no); }
+.done { display: flex; align-items: flex-start; gap: 6px; font-weight: 600; font-size: 14px; }
+.done .ico { color: var(--ok); margin-top: 1px; }
+.league-total { display: flex; flex-direction: column; gap: 2px; }
+.league-total b { font: 800 20px/1.15 var(--head); text-transform: uppercase; letter-spacing: .02em; }
+.league-total small { color: var(--muted); font-size: 13px; }
+.secret { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--muted); }
+.ico.small { width: 14px; height: 14px; margin-top: 2px; }
+.poll-form { display: flex; flex-direction: column; gap: 10px; }
+.poll-form .seg { position: relative; gap: 6px; }
+.poll-form .seg input { position: absolute; opacity: 0; pointer-events: none; }
+.poll-form .seg:has(input:focus-visible) { outline: 3px solid var(--club-ink); outline-offset: 2px; }
+.poll-form .seg.can:has(input:checked) { background: var(--ok); border-color: var(--ok); color: #fff; }
+.poll-form .seg.cant:has(input:checked) { background: var(--no); border-color: var(--no); color: #fff; }
+:root[data-theme="dark"] .poll-form .seg:has(input:checked) { color: #111317; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .poll-form .seg:has(input:checked) { color: #111317; } }
+.poll-answer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.poll-answer p { flex: 1 1 160px; display: flex; flex-direction: column; gap: 2px; }
+.poll-answer b.can { color: var(--ok); } .poll-answer b.cant { color: var(--no); }
+.poll-answer small { color: var(--muted); }
+.sheet-body { display: flex; flex-direction: column; gap: 12px; }
+.voters ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.voters.none .label { color: var(--no); }
+
+/* Join links: the code waiting for sign-in (welcome), the lobby notice after redeeming. */
+.join-waiting { width: 100%; max-width: 360px; border: 1px solid #3A3F48; border-left: 4px solid var(--club); border-radius: var(--r); padding: 10px 12px; color: #fff; font-size: 15px; display: flex; flex-direction: column; gap: 8px; }
+.join-waiting p { margin: 0; }
+.join-waiting .small { color: #C9CED6; font-size: 13px; }
+.join-waiting .row, .update-banner .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.join-waiting .btn { background: transparent; color: #fff; border-color: #3A3F48; flex: 1 1 auto; }
+.notice p { margin: 0 0 4px; }
+
+/* «Hay una versión nueva de la web»: non-blocking, above the tab bar, outside #app. */
+.update-banner { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 30; width: min(92vw, 520px);
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-left: 4px solid var(--club); border-radius: var(--r);
+  box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.update-banner p { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.update-banner small { color: var(--muted); font-size: 13px; }
+.update-banner .btn { flex: 1 1 0; }
+.web-version { text-align: center; }
+.android-block .web-only-note { font-style: italic; }

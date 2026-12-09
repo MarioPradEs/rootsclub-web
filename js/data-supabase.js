@@ -6,6 +6,7 @@ import { myAccount } from './logic/money.js';
 import { normaliseCode } from './logic/code.js';
 import { zoned } from './logic/time.js';
 import * as ref from './logic/referee.js';
+import * as votesLogic from './logic/votes.js';
 
 export const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
 
@@ -23,6 +24,15 @@ export class BackendError extends Error {
     this.code = cause?.code ?? null;
     this.detail = cause?.message ?? '';
   }
+}
+
+/** A refused redeem, by the RPCs' messages: an unknown / spent code, a used / expired / revoked handover, else as classify. */
+export function redeemError(e) {
+  if (e?.kind === 'network' || e?.kind === 'not_signed_in') return e;
+  const text = `${e?.detail ?? ''}`.toLowerCase();
+  for (const k of ['handover_used', 'handover_expired', 'handover_revoked']) if (text.includes(k)) return new BackendError(k, e);
+  if (e?.code === 'P0002' || /invalid .*code/.test(text)) return new BackendError('unknown_code', e);
+  return e;
 }
 
 export function classify(error) {
@@ -124,19 +134,68 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
       return { teams, otherSpaces, refereeLeagues: (referee ?? []).map(ref.league) };
     },
 
-    /** «Tengo un código»: a team code (team_by_invite), else any other kind of code the Android app takes. */
+    /**
+     * «Tengo un código», in Android's order (JoinTeamViewModel.setInput): team (team_by_invite), league team, helper,
+     * referee, club coach, club staff, handover. Codes of different kinds never clash (gen_invite_code).
+     */
     async lookupCode(raw) {
       const code = normaliseCode(raw);
       if (!code) return { kind: 'bad_format' };
-      const rows = await q(sb.rpc('team_by_invite', { p_code: code }));
-      const r = rows?.[0];
+      const first = async (fn) => { const rows = await soft(sb.rpc(fn, { p_code: code }), []); return Array.isArray(rows) ? rows[0] : rows; };
+      const r = await first('team_by_invite');
       if (r) return { kind: 'team', code, team: { ...map.team({ id: r.id, name: r.name, club_colour: r.club_colour, league: r.league }), seasonName: r.season ?? '' } };
-      // Team and other codes never clash (gen_invite_code): league team, helper, referee, club coach, club staff (0036–0050).
-      for (const fn of ['league_team_by_code', 'league_helper_by_code', 'league_referee_by_code', 'club_coach_by_code', 'club_by_code']) {
-        const hit = await soft(sb.rpc(fn, { p_code: code }), []);
-        if (Array.isArray(hit) ? hit.length : hit) return { kind: 'other', code };
+      const lt = await first('league_team_by_code');
+      if (lt) return { kind: 'league_team', code, name: lt.name ?? '', leagueName: lt.league_name ?? '', season: lt.season ?? '', linked: lt.linked === true, colour: lt.club_colour };
+      const h = await first('league_helper_by_code');
+      if (h) return { kind: 'helper', code, leagueName: h.league_name ?? '', season: h.season ?? '' };
+      const rf = await first('league_referee_by_code');
+      if (rf) return { kind: 'referee', code, leagueName: rf.league_name ?? '', season: rf.season ?? '' };
+      const co = await first('club_coach_by_code');
+      if (co) return { kind: 'coach', code, teamId: co.team_id, clubName: co.club_name ?? '', category: co.category ?? '', colour: co.club_colour };
+      const cl = await first('club_by_code');
+      if (cl) return { kind: 'club', code, name: cl.name ?? '', colour: cl.club_colour };
+      const ho = await first('handover_by_code');
+      if (ho && (ho.kind === 'club_president' || ho.kind === 'league_organiser')) {
+        return { kind: 'handover', code, role: ho.kind, name: ho.name ?? '', season: ho.season ?? '', colour: ho.colour, status: ho.status ?? 'revoked' };
       }
       return { kind: 'none', code };
+    },
+
+    /** The code redeemed with Android's RPC for its kind; [extra] is the league team claim form. */
+    async redeem(found, extra = {}) {
+      const call = async (fn, args = { p_code: found.code }) => {
+        try { return await q(sb.rpc(fn, args)); } catch (e) { throw redeemError(e); }
+      };
+      switch (found.kind) {
+        case 'coach': return { teamId: await call('join_club_coach') };
+        case 'club': await call('join_club'); return {};
+        case 'helper': await call('join_league_helper'); return {};
+        case 'referee': await call('join_league_referee'); return {};
+        case 'handover': { const rows = await call('claim_handover'); const row = Array.isArray(rows) ? rows[0] : rows; if (!row) throw new BackendError('unknown_code'); return { entityId: row.entity_id }; }
+        case 'league_team': return {
+          teamId: await call('claim_league_team', {
+            p_code: found.code, p_contact_name: extra.contactName.trim(), p_contact_phone: extra.phone,
+            p_team: extra.linkTeamId ?? null, p_new_team_name: extra.newTeamName?.trim() || null,
+          }),
+        };
+        default: throw new BackendError('unknown');
+      }
+    },
+
+    /** Teams I am the main admin of (member_roles 'admin', active), with whether they have days (0052 asks first). */
+    async myAdminTeams(userId) {
+      const roles = await soft(sb.from('member_roles').select('team_id').eq('user_id', userId).eq('role', 'admin'), []);
+      const ids = [...new Set((roles ?? []).map((r) => r.team_id))];
+      if (!ids.length) return [];
+      const active = (await memberships(userId)).filter((m) => ids.includes(m.team_id) && m.status === 'active').map((m) => m.team_id);
+      if (!active.length) return [];
+      const rows = await q(sb.from('teams').select('id,name,club_colour').in('id', active));
+      const out = [];
+      for (const r of rows) {
+        const days = await soft(sb.from('days').select('id').eq('team_id', r.id).limit(1), []);
+        out.push({ id: r.id, name: r.name ?? '', hasDays: (days ?? []).length > 0 });
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name));
     },
 
     /** join_team(p_code, p_name, p_shirt_number): a pending request an admin approves. */
@@ -303,6 +362,31 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
     },
     /** Removes a guest; his own lines go with him, as an assist he is just taken off (0043 cascades). */
     async deleteGuest(guestId) { await q(sb.rpc('delete_league_match_guest', { p_guest: guestId })); },
+
+    // ---- Votaciones (0057): team and club votes, the league's secret votes and availability polls ----
+
+    /** votes_for('team', id): the team's votes and its club's votes for it; a project without 0057 gives none. */
+    async votes(ctx) {
+      const rows = await soft(sb.rpc('votes_for', { p_kind: 'team', p_id: ctx.team.id }), []);
+      return (rows ?? []).map((r) => votesLogic.vote(r, ctx.team.timezone));
+    },
+    /** 0-based choice, changed until it closes (refusals: «vote_closed», «not allowed: vote», «invalid vote»). */
+    async castVote(voteId, choice) { await q(sb.rpc('cast_vote', { p_vote: voteId, p_choice: choice })); },
+    /** Who voted what; only for whoever sees names (the creator and the directiva), the RPC refuses anybody else. */
+    async voteVoters(voteId) { return q(sb.rpc('vote_voters', { p_vote: voteId })); },
+    /** my_league_asks() of this app team: league votes and polls of the league teams I speak for. */
+    async leagueAsks(ctx) {
+      const rows = await soft(sb.rpc('my_league_asks'), []);
+      return (rows ?? []).filter((r) => r.team_id === ctx.team.id).map((r) => votesLogic.ask(r, ctx.team.timezone));
+    },
+    /** Secret and final (refusals: «already_voted», «vote_closed»). */
+    async castLeagueVote(voteId, leagueTeamId, choice) {
+      await q(sb.rpc('cast_league_vote', { p_vote: voteId, p_league_team: leagueTeamId, p_choice: choice }));
+    },
+    /** Puede / No puede + note (≤ 140), changed while open (refusal: «poll_closed»). */
+    async answerPoll(pollId, leagueTeamId, canPlay, note) {
+      await q(sb.rpc('answer_league_poll', { p_poll: pollId, p_league_team: leagueTeamId, p_can_play: canPlay, p_note: note ?? '' }));
+    },
 
     // ---- Account ----
 
