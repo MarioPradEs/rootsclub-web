@@ -5,17 +5,22 @@ import * as map from './logic/mapping.js';
 import { myAccount } from './logic/money.js';
 import { normaliseCode } from './logic/code.js';
 import { addDays, zoned } from './logic/time.js';
+import * as ref from './logic/referee.js';
 
 const ZONE = 'Europe/Madrid';
 
-/** Builds the demo world around [now]; options: signedOut, ageCheck, empty. */
-export function createFakeAdapter({ now = new Date(), signedOut = false, ageCheck = false, empty = false } = {}) {
+/**
+ * Builds the demo world around [now]; options: signedOut, ageCheck, empty, offline (every write fails as with no
+ * connection) and clock (what «now» is for the report's writes; the device's by default).
+ */
+export function createFakeAdapter({ now = new Date(), signedOut = false, ageCheck = false, empty = false, offline = false, clock = () => Date.now() } = {}) {
   const today = zoned(now, ZONE).date;
   const d = (n) => addDays(today, n);
-  const ME = { id: 'u-me', name: 'Mario Prado', email: 'demo@example.com' };
+  const ME = { id: 'u-me', name: 'Sam Carter', email: 'demo@example.com' };
   let user = signedOut ? null : ME;
   let ageOk = !ageCheck;
   const listeners = [];
+  const referee = demoReferee({ now, zone: ZONE, clock, offline });
 
   const teams = [
     { id: 't1', name: 'CD Roots', club_colour: '#C62828', league: 'Liga Local', timezone: ZONE, currency: 'EUR', reminder_weekday: 1, ground: 'Campo Municipal Roots', ground_address: 'Calle del Deporte 12, Madrid', ground_url: null },
@@ -44,11 +49,11 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     day({ id: 'd5', team_id: 't1', kind: 'league_match', date: d(12), starts_at: '12:00:00', home_away: 'away', rival_id: 'r1', status: 'postponed', status_reason: 'Campo cerrado' }),
     day({ id: 'e1', team_id: 't2', kind: 'league_match', date: d(2), starts_at: '19:00:00', meet_at: '18:30:00', home_away: 'neutral', rival_id: 'r3', place: 'Polideportivo Sur', place_address: 'Calle Sur 4', place_url: 'https://maps.app.goo.gl/demo' }),
   ];
-  const names = ['Mario Prado', 'Álex Ruiz', 'Dani Gómez', 'Hugo Martín', 'Iván Sanz', 'Jorge León', 'Luis Mora', 'Pablo Gil', 'Raúl Vega', 'Sergio Cano', 'Toni Ríos', 'Víctor Paz', 'Adrián Sol', 'Nico Prieto'];
+  const names = ['Sam Carter', 'Álex Ruiz', 'Dani Gómez', 'Hugo Martín', 'Iván Sanz', 'Jorge León', 'Luis Mora', 'Pablo Gil', 'Raúl Vega', 'Sergio Cano', 'Toni Ríos', 'Víctor Paz', 'Adrián Sol', 'Nico Prieto'];
   const lines = ['midfielder', 'goalkeeper', 'defender', 'defender', 'defender', 'defender', 'midfielder', 'midfielder', 'midfielder', 'forward', 'forward', 'forward', 'goalkeeper', 'defender'];
   const players = names.map((n, i) => ({ id: `p${i + 1}`, team_id: 't1', name: n, nickname: i === 0 ? 'Mario' : '', shirt_number: [8, 1, 2, 3, 4, 5, 6, 10, 14, 9, 11, 7, 13, 15][i], line: lines[i], injured: i === 13, is_active: true, is_captain: i === 7, is_staff: false }));
   players.push({ id: 'p99', team_id: 't1', name: 'Míster Roots', nickname: '', shirt_number: null, line: null, injured: false, is_active: true, is_captain: false, is_staff: true });
-  players.push({ id: 'q1', team_id: 't2', name: 'Mario Prado', nickname: '', shirt_number: 8, line: 'midfielder', injured: false, is_active: true, is_captain: false, is_staff: false });
+  players.push({ id: 'q1', team_id: 't2', name: 'Sam Carter', nickname: '', shirt_number: 8, line: 'midfielder', injured: false, is_active: true, is_captain: false, is_staff: false });
   const callups = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11', 'p12'].map((p) => ({ team_id: 't1', day_id: 'd2', player_id: p }));
   let replies = [
     { team_id: 't1', day_id: 'd1', player_id: 'p1', reply: 'going', arrival_time: null, reason: '' },
@@ -94,6 +99,7 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
           ? { team: teamOf(m.team_id), status: 'active', playerId: m.player_id, frozen: null }
           : { team: map.team({ id: m.team_id, name: pendingNames[m.team_id]?.name ?? '', club_colour: pendingNames[m.team_id]?.colour }), status: 'pending', playerId: null, frozen: null })),
         otherSpaces: !empty,
+        refereeLeagues: empty ? [] : referee.leagues(),
       });
     },
 
@@ -157,5 +163,183 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
       return later(mine.map((m) => ({ team: teamOf(m.team_id), totals: map.myTeamNumbers(stats.filter((s) => s.team_id === m.team_id), [], m.player_id, seasons.find((s) => s.team_id === m.team_id)?.id) })));
     },
     async deleteAccount() { user = null; emit(); return later(null); },
+
+    // ---- Refereeing ----
+    async refereeLeagues() { return later(empty ? [] : referee.leagues()); },
+    async refereeFixtures() { return later(empty ? [] : referee.fixtures()); },
+    async report(fixtureId) { return later(referee.report(fixtureId)); },
+    async setReportPhase(fixtureId, step) { referee.write(); referee.setPhase(fixtureId, step); return later(null); },
+    async addReportEvent(fixtureId, draft) { referee.write(); return later(referee.add(fixtureId, draft)); },
+    async updateReportEvent(eventId, draft) { referee.write(); referee.update(eventId, draft); return later(null); },
+    async deleteReportEvent(eventId) { referee.write(); referee.remove(eventId); return later(null); },
+    async setReportMvp(fixtureId, person) { referee.write(); referee.setMvp(fixtureId, person); return later(null); },
   };
+}
+
+/** A refusal shaped like data-supabase's BackendError (the message the RPC would raise). */
+const refuse = (detail, kind = 'unknown') => Object.assign(new Error(kind), { kind, detail });
+
+/**
+ * The demo referee (the signed-in person): two leagues, a fútbol 7 one (2 × 25′) and a fútbol sala one (2 × 20′,
+ * one timeout per half); a F7 match being played, a futsal match in its second half with 6 fouls, a timeout used and a
+ * player sent off 40 s ago, matches to come and a validated one. Writes follow the RPCs' checks.
+ */
+function demoReferee({ now, zone, clock, offline }) {
+  const t0 = now.getTime();
+  const min = 60_000;
+  const today = zoned(now, zone).date;
+  const day = (n) => addDays(today, n);
+  const at = (ms) => zoned(new Date(ms), zone).time.slice(0, 5) + ':00';
+  const leagues = [
+    { id: 'L1', name: 'Liga F7 Norte', season: '2026-27', format: '7', periods: { minutes: 25, count: 2 }, timeouts: 'half', maxGuests: 2 },
+    { id: 'L2', name: 'Liga Sala Ciudad', season: '2026-27', format: '5', periods: { minutes: 20, count: 2 }, timeouts: 'half', maxGuests: 0 },
+  ];
+  const teams = {
+    h1: ['CD Ribera', '#1565C0'], a1: ['Atlético Sierra', '#2E7D32'], h3: ['Real Valle', '#6A1B9A'], a3: ['UD Este', '#EF6C00'],
+    h2: ['Sala Centro', '#C62828'], a2: ['Futsal Rías', '#00838F'], h5: ['Pabellón Sur', '#455A64'], a5: ['Distrito Oeste', '#AD1457'],
+  };
+  const first = ['Álex', 'Bruno', 'Carlos', 'Dani', 'Edu', 'Fran', 'Guille', 'Héctor', 'Iker', 'Javi'];
+  const last = ['Ruiz', 'Soto', 'Pardo', 'Gil', 'Mora', 'Vidal', 'León', 'Sanz', 'Ríos', 'Cano'];
+  const roster = Object.keys(teams).flatMap((side, t) => first.slice(0, side.endsWith('2') || side.endsWith('5') ? 8 : 10).map((f, i) => ({
+    id: `${side}-p${i + 1}`, kind: 'league_player', side, name: `${f} ${last[(i + t * 3) % last.length]}`, number: [1, 2, 4, 5, 6, 7, 8, 9, 10, 11][i],
+  })));
+  const pl = (side, n) => roster.find((p) => p.side === side && p.number === n);
+  const refOf = (p) => (p ? { id: p.id, kind: p.kind, name: p.name, number: p.number } : null);
+  let seq = 0;
+  const ev = (fixtureId, side, kind, minute, createdAt, person = null, assist = null, added = 0) =>
+    ({ id: `ev${++seq}`, fixtureId, side, kind, minute, added, person: refOf(person), assist: refOf(assist), createdAt });
+
+  // fx1: F7 first half, 18′ played.
+  const k1 = t0 - 18 * min;
+  // fx2: futsal second half, 28′ on the clock (kick-off 35′ ago, half time 14′ ago, second half 8′ ago).
+  const k2 = t0 - 35 * min, ht2 = t0 - 14 * min, sh2 = t0 - 8 * min;
+  const report = (o) => ({ phase: 'ready', firstHalfAt: null, halfTimeAt: null, secondHalfAt: null, finalAt: null, period: null, periodAt: null, breakAt: null, periods: null, status: 'pending', validatedAt: null, mvp: null, ...o });
+  const fixtures = [
+    { id: 'fx1', league: 'L1', matchday: 6, date: today, kickOff: at(k1), home: 'h1', away: 'a1', ground: ['Campo Ribera', 'Av. del Río 4, Madrid'], role: 'main',
+      report: report({ phase: 'first_half', firstHalfAt: k1, period: 1, periodAt: k1, periods: leagues[0].periods }) },
+    { id: 'fx2', league: 'L2', matchday: 4, date: today, kickOff: at(k2), home: 'h2', away: 'a2', ground: ['Pabellón Centro', 'Calle Mayor 20, Madrid'], role: 'main',
+      report: report({ phase: 'second_half', firstHalfAt: k2, halfTimeAt: ht2, secondHalfAt: sh2, period: 2, periodAt: sh2, breakAt: null, periods: leagues[1].periods }) },
+    { id: 'fx3', league: 'L1', matchday: 7, date: day(3), kickOff: '18:30:00', home: 'h3', away: 'a3', ground: ['Polideportivo Valle', 'Calle Valle 9, Madrid'], role: 'main', report: report({}) },
+    { id: 'fx5', league: 'L2', matchday: 5, date: day(1), kickOff: '21:00:00', home: 'h5', away: 'a5', ground: ['Pabellón Sur', ''], role: 'main', report: report({}) },
+    { id: 'fx4', league: 'L1', matchday: 5, date: day(-7), kickOff: '11:00:00', home: 'a3', away: 'h1', ground: ['Campo UD Este', 'Calle Este 1, Madrid'], role: 'main',
+      report: report({ phase: 'final', firstHalfAt: t0 - 7 * 1440 * min, halfTimeAt: t0 - 7 * 1440 * min + 26 * min, secondHalfAt: t0 - 7 * 1440 * min + 33 * min,
+        finalAt: t0 - 7 * 1440 * min + 60 * min, period: 2, periods: leagues[0].periods, status: 'validated', validatedAt: t0 - 6 * 1440 * min }) },
+  ];
+  const fx4k = fixtures[4].report.firstHalfAt;
+  let events = [
+    ev('fx1', 'h1', 'goal', 4, k1 + 4 * min, pl('h1', 9), pl('h1', 7)),
+    ev('fx1', 'a1', 'yellow', 9, k1 + 9 * min, pl('a1', 5)),
+    ev('fx1', 'a1', 'goal', 13, k1 + 13 * min, pl('a1', 10)),
+    ev('fx1', 'h1', 'goal', 16, k1 + 16 * min, pl('h1', 11)),
+    // First half of fx2: fouls 3 / 2, a goal, a2's timeout.
+    ev('fx2', 'h2', 'foul', 3, k2 + 3 * min, pl('h2', 4)), ev('fx2', 'a2', 'foul', 6, k2 + 6 * min),
+    ev('fx2', 'h2', 'foul', 9, k2 + 9 * min), ev('fx2', 'h2', 'goal', 12, k2 + 12 * min, pl('h2', 9), pl('h2', 10)),
+    ev('fx2', 'a2', 'timeout', 15, k2 + 15 * min), ev('fx2', 'a2', 'foul', 17, k2 + 17 * min, pl('a2', 6)), ev('fx2', 'h2', 'foul', 19, k2 + 19 * min),
+    // Second half: h2 reaches 6 fouls (the 6th is a «doble penalti»), calls its timeout; a2 scores; h2's 5 is sent off 40 s ago.
+    ...[21, 22, 23, 24, 26, 27].map((m, i) => ev('fx2', 'h2', 'foul', m, sh2 + (m - 20) * min - 20_000, i % 2 ? null : pl('h2', [4, 5, 6][i / 2]))),
+    ev('fx2', 'h2', 'timeout', 23, sh2 + 3 * min), ev('fx2', 'a2', 'foul', 24, sh2 + 4 * min),
+    ev('fx2', 'a2', 'goal', 25, sh2 + 5 * min, pl('a2', 7)),
+    ev('fx2', 'h2', 'red', 27, t0 - 40_000, pl('h2', 5)),
+    // fx4 (validated): 3-2.
+    ev('fx4', 'a3', 'goal', 8, fx4k + 8 * min, pl('a3', 9)), ev('fx4', 'h1', 'goal', 15, fx4k + 15 * min, pl('h1', 9), pl('h1', 8)),
+    ev('fx4', 'a3', 'goal', 31, fx4k + 34 * min, pl('a3', 11), pl('a3', 10)), ev('fx4', 'h1', 'yellow', 40, fx4k + 41 * min, pl('h1', 4)),
+    ev('fx4', 'h1', 'goal', 44, fx4k + 45 * min, null), ev('fx4', 'a3', 'goal', 50, fx4k + 52 * min, pl('a3', 9)),
+  ];
+  fixtures[4].report.mvp = refOf(pl('a3', 9));
+
+  const leagueOf = (f) => leagues.find((l) => l.id === f.league);
+  const fixtureOf = (id) => fixtures.find((f) => f.id === id);
+  const eventsOf = (id) => events.filter((e) => e.fixtureId === id);
+  const rosterOf = (f) => roster.filter((p) => p.side === f.home || p.side === f.away);
+  const scoreOf = (f) => (f.report.phase === 'ready' ? [null, null] : ref.score(eventsOf(f.id), f.home, f.away));
+  const canEdit = (f) => f.role === 'main' && f.report.status !== 'validated';
+  const writable = (f) => { if (!f || !canEdit(f)) throw refuse('not allowed: league report', 'not_allowed'); };
+
+  function fixtureRow(f) {
+    const l = leagueOf(f), [hg, ag] = scoreOf(f);
+    return {
+      fixture_id: f.id, league_id: l.id, league_name: l.name, season: l.season, referee_id: `r-${l.id}`, role: f.role, matchday: f.matchday,
+      date: f.date, kick_off: f.kickOff, ground: f.ground[0], ground_address: f.ground[1], ground_url: null,
+      home_team_id: f.home, home_name: teams[f.home][0], home_colour: teams[f.home][1], away_team_id: f.away, away_name: teams[f.away][0], away_colour: teams[f.away][1],
+      home_goals: hg, away_goals: ag, phase: f.report.phase, status: f.report.status, max_guests: l.maxGuests,
+    };
+  }
+
+  return {
+    write() { if (offline) throw refuse('TypeError: Failed to fetch', 'network'); },
+    leagues: () => leagues.map((l) => ref.league({ referee_id: `r-${l.id}`, league_id: l.id, league_name: l.name, season: l.season, name: 'Sam Carter',
+      to_play: fixtures.filter((f) => f.league === l.id && f.report.phase !== 'final').length })),
+    fixtures: () => fixtures.map((f) => ref.fixture(fixtureRow(f))),
+    report(id) {
+      const f = fixtureOf(id);
+      if (!f) return null;
+      const l = leagueOf(f), r = f.report, [hg, ag] = scoreOf(f);
+      return {
+        report: { fixtureId: id, ...r, mvp: undefined, refereeName: 'Sam Carter', homeGoals: hg, awayGoals: ag, maxGuests: l.maxGuests, canEdit: canEdit(f),
+          periods: r.periods ?? l.periods, gameFormat: l.format, timeouts: l.timeouts },
+        events: ref.ordered(eventsOf(id)).map(({ fixtureId, ...e }) => e),
+        roster: rosterOf(f).map((p) => ({ ...p })),
+        mvp: r.mvp ? { side: roster.find((p) => p.id === r.mvp.id)?.side, kind: r.mvp.kind, id: r.mvp.id, name: r.mvp.name, number: r.mvp.number, hidden: false } : null,
+      };
+    },
+    setPhase(id, step) {
+      const f = fixtureOf(id);
+      writable(f);
+      const l = leagueOf(f), setup = f.report.phase === 'ready' || !f.report.periods ? l.periods : f.report.periods;
+      const ph = perStep(step, setup);
+      if (!ph) throw refuse('invalid report phase');
+      f.report = { ...ref.withStep({ ...f.report, periods: f.report.periods ?? null }, ph, clock(), l.periods), mvp: f.report.mvp, status: f.report.status };
+      if (f.report.phase === 'ready') f.report.periods = null;
+    },
+    add(id, draft) {
+      const f = fixtureOf(id);
+      writable(f);
+      check(f, draft, null);
+      const e = { id: `ev${++seq}`, fixtureId: id, side: draft.side, kind: draft.kind, minute: draft.minute, added: draft.added ?? 0,
+        person: refOf(draft.person && roster.find((p) => p.id === draft.person.id)), assist: refOf(draft.assist && roster.find((p) => p.id === draft.assist.id)), createdAt: clock() };
+      events.push(e);
+      return e.id;
+    },
+    update(eventId, draft) {
+      const old = events.find((e) => e.id === eventId);
+      const f = old && fixtureOf(old.fixtureId);
+      writable(f);
+      check(f, draft, eventId);
+      events = events.map((e) => (e.id === eventId ? { ...e, side: draft.side, kind: draft.kind, minute: draft.minute, added: draft.added ?? 0,
+        person: refOf(draft.person && roster.find((p) => p.id === draft.person.id)), assist: refOf(draft.assist && roster.find((p) => p.id === draft.assist.id)) } : e));
+    },
+    remove(eventId) {
+      const old = events.find((e) => e.id === eventId);
+      writable(old && fixtureOf(old.fixtureId));
+      events = events.filter((e) => e.id !== eventId);
+    },
+    setMvp(id, person) {
+      const f = fixtureOf(id);
+      writable(f);
+      if (person && !rosterOf(f).some((p) => p.id === person.id && p.kind === person.kind)) throw refuse('invalid report mvp');
+      f.report.mvp = person ? refOf(roster.find((p) => p.id === person.id)) : null;
+    },
+  };
+
+  /** add_league_report_event's checks plus 0056's league_report_timeout_guard. */
+  function check(f, draft, editingId) {
+    if (f.report.phase === 'ready') throw refuse('report_not_started');
+    const l = leagueOf(f);
+    if (ref.checkEvent(draft, f.home, f.away, rosterOf(f), l.format === '5')) throw refuse('invalid report event');
+    if (draft.kind === 'timeout') {
+      const len = ref.halfLength(f.report.periods ?? l.periods);
+      const half = (m) => (m ?? 0) <= len;
+      if (eventsOf(f.id).some((e) => e.kind === 'timeout' && e.side === draft.side && e.id !== editingId && (l.timeouts === 'match' || half(e.minute) === half(draft.minute)))) {
+        throw refuse('timeouts_used_up');
+      }
+    }
+  }
+}
+
+/** set_league_report_period's check of a step against the match's periods; null when out of turn. */
+function perStep(step, setup) {
+  const n = setup.count, half = n / 2;
+  const p = step.phase === 'ready' ? 1 : step.phase === 'final' ? n : step.period;
+  const ok = p >= 1 && p <= n && !(step.phase === 'first_half' && p > half) && !(step.phase === 'second_half' && p <= half) && !(step.phase === 'half_time' && p >= n);
+  return ok ? { phase: step.phase, period: p } : null;
 }

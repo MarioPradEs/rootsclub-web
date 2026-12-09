@@ -5,6 +5,7 @@ import * as map from './logic/mapping.js';
 import { myAccount } from './logic/money.js';
 import { normaliseCode } from './logic/code.js';
 import { zoned } from './logic/time.js';
+import * as ref from './logic/referee.js';
 
 export const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
 
@@ -106,7 +107,7 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
       store.set(`age_confirmed_${userId}`, '1');
     },
 
-    /** «Tus espacios»: my teams (active and pending) and whether I also have clubs, leagues or refereeing (shown by Android only). */
+    /** «Tus espacios»: my teams (active and pending), my referee leagues (the web's «Arbitraje») and whether I also have clubs or leagues (Android only). */
     async spaces(userId) {
       const frozen = await frozenTeams();
       const rows = (await memberships(userId)).filter((r) => map.memberStatus(r.status) && frozen.get(r.team_id) !== 'blocked');
@@ -119,8 +120,8 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
       const [clubs, leagues, referee] = await Promise.all([
         soft(sb.rpc('my_clubs'), []), soft(sb.rpc('my_leagues'), []), soft(sb.rpc('my_referee_leagues'), []),
       ]);
-      const otherSpaces = (clubs ?? []).length > 0 || (leagues ?? []).some((l) => l.manages) || (referee ?? []).length > 0;
-      return { teams, otherSpaces };
+      const otherSpaces = (clubs ?? []).length > 0 || (leagues ?? []).some((l) => l.manages);
+      return { teams, otherSpaces, refereeLeagues: (referee ?? []).map(ref.league) };
     },
 
     /** «Tengo un código»: a team code (team_by_invite), else any other kind of code the Android app takes. */
@@ -270,6 +271,32 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
         return { team: teams.get(m.team_id), totals: map.myTeamNumbers(stats.filter((s) => s.team_id === m.team_id), keepers.filter((k) => k.team_id === m.team_id), m.player_id, season) };
       });
     },
+
+    // ---- Refereeing (SupabaseLeagueReferees, 0043–0056): every write is an RPC with its own checks ----
+
+    async refereeLeagues() { return (await q(sb.rpc('my_referee_leagues'))).map(ref.league); },
+    async refereeFixtures() { return (await q(sb.rpc('my_referee_fixtures'))).map(ref.fixture); },
+
+    /** One fixture's report: head (+ periods 0048 and rules 0056, best effort), lines, both rosters and the official MVP. */
+    async report(fixtureId) {
+      const p = { p_fixture: fixtureId };
+      const [head, periods, rules, events, roster, mvps] = await Promise.all([
+        q(sb.rpc('league_report', p)), soft(sb.rpc('league_report_periods', p), []), soft(sb.rpc('league_report_rules', p), []),
+        q(sb.rpc('league_report_events_list', p)), q(sb.rpc('referee_fixture_roster', p)), soft(sb.rpc('league_report_mvps', p), []),
+      ]);
+      if (!head?.[0]) return null;
+      return {
+        report: ref.report(head[0], periods?.[0] ?? null, rules?.[0] ?? null),
+        events: (events ?? []).map(ref.event).filter(Boolean),
+        roster: (roster ?? []).map(ref.person),
+        mvp: mvps?.[0] ? ref.mvp(mvps[0]) : null,
+      };
+    },
+    async setReportPhase(fixtureId, step) { await q(sb.rpc('set_league_report_period', { p_fixture: fixtureId, p_phase: step.phase, p_period: step.period })); },
+    async addReportEvent(fixtureId, draft) { return q(sb.rpc('add_league_report_event', { p_fixture: fixtureId, ...ref.eventParams(draft) })); },
+    async updateReportEvent(eventId, draft) { await q(sb.rpc('update_league_report_event', { p_event: eventId, ...ref.eventParams(draft) })); },
+    async deleteReportEvent(eventId) { await q(sb.rpc('delete_league_report_event', { p_event: eventId })); },
+    async setReportMvp(fixtureId, person) { await q(sb.rpc('set_league_report_mvp', { p_fixture: fixtureId, p_kind: person?.kind ?? null, p_person: person?.id ?? null })); },
 
     // ---- Account ----
 

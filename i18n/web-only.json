@@ -28,7 +28,13 @@
   "web_android_title": "Descargar para Android",
   "web_android_download": "Roots Club {1} para Android · Descargar",
   "web_android_hint": "Si el móvil lo pide, permite «instalar apps desconocidas» para tu navegador.",
-  "web_iphone_hint": "En iPhone usa esta web: Compartir › Añadir a pantalla de inicio."
+  "web_iphone_hint": "En iPhone usa esta web: Compartir › Añadir a pantalla de inicio.",
+  "web_ref_offline": "Sin conexión, no se ha guardado.",
+  "web_retry": "Reintentar",
+  "web_ref_stale": "Sin conexión: puede que el acta no esté al día.",
+  "web_ref_final_confirm": "¿Pitar el final? El acta queda pendiente de que la liga la valide.",
+  "web_ref_tbd": "Por decidir",
+  "web_ref_gone": "Este partido ya no está entre los tuyos."
  },
  "en": {
   "web_android_spaces": "Clubs and leagues are managed in the Android app.",
@@ -59,6 +65,12 @@
   "web_android_title": "Download for Android",
   "web_android_download": "Roots Club {1} for Android · Download",
   "web_android_hint": "If your phone asks, allow “install unknown apps” for your browser.",
-  "web_iphone_hint": "On iPhone use this web app: Share › Add to Home Screen."
+  "web_iphone_hint": "On iPhone use this web app: Share › Add to Home Screen.",
+  "web_ref_offline": "No connection, not saved.",
+  "web_retry": "Try again",
+  "web_ref_stale": "No connection: the report may be out of date.",
+  "web_ref_final_confirm": "Blow the final whistle? The report then waits for the league to validate it.",
+  "web_ref_tbd": "To be decided",
+  "web_ref_gone": "This match is no longer one of yours."
  }
 }

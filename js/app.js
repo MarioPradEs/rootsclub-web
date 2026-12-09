@@ -1,5 +1,7 @@
 // Roots Club for players on the web (phase 1). Hash routes, one render per route, event delegation.
 import { detect, load, setLang, lang, t } from './i18n.js';
+import * as RF from './logic/referee.js';
+import * as RUI from './referee-ui.js';
 import { createBackend } from './backend.js';
 import * as R from './logic/replies.js';
 import { zoned, shortTime, relativeDay, timeText, formatDate } from './logic/time.js';
@@ -14,10 +16,12 @@ import {
 
 const ROOTS_RED = '#C62828';
 const PENDING_POLL_MS = 20_000;
+/** The open report is read again this often (no realtime on the web), and its clock ticks every second. */
+const REPORT_POLL_MS = 10_000;
 const root = document.getElementById('app');
 const S = {
   backend: null, user: undefined, age: null, underAge: false, ageSaving: false, ageFailed: false,
-  android: undefined, ctx: new Map(), view: null, token: 0, lastKey: '', pollTimer: null,
+  android: undefined, ctx: new Map(), view: null, token: 0, lastKey: '', pollTimer: null, tick: null, acta: null,
   code: { raw: '', result: null, searching: false, joining: false, error: '' },
   del: { typed: '', busy: false, error: '' },
 };
@@ -73,6 +77,7 @@ function show(token, html, key) {
 async function render() {
   const token = ++S.token;
   clearTimeout(S.pollTimer);
+  clearInterval(S.tick);
   if (!S.backend) return show(token, configMissing());
   if (S.user === undefined) return show(token, loading());
   if (!S.user) { setClub(ROOTS_RED); return show(token, welcome(), 'welcome'); }
@@ -222,7 +227,8 @@ const PAGES = {
     const pendingCard = (x) => `<div class="space pending">${shield(x.team, 40)}<span class="info"><b>${esc(x.team.name || '…')}</b>
         <small>${esc(t('lobby_pending_title'))}</small></span>
         <button type="button" class="btn small" data-act="cancel-request" data-team="${attr(x.team.id)}" data-name="${attr(x.team.name)}">${esc(t('lobby_pending_cancel'))}</button></div>`;
-    const nothing = !sp.teams.length;
+    const refLeagues = sp.refereeLeagues ?? [];
+    const nothing = !sp.teams.length && !refLeagues.length;
     return `${topBar({ title: t('lobby_title'), account: true })}
       <main class="page">
         ${install}
@@ -231,6 +237,7 @@ const PAGES = {
           <a class="quick-card" href="#/numbers">${ICON.numbers}<span>${esc(t('my_numbers_title'))}</span></a></div>` : ''}
         ${nothing ? `<section class="card"><h2 class="h">${esc(t('lobby_empty_title'))}</h2><p>${esc(t('lobby_empty_code'))}</p></section>` : ''}
         ${sp.teams.length ? `<h2 class="label">${esc(t('lobby_teams'))}</h2><div class="spaces">${active.map(teamCard).join('')}${pending.map(pendingCard).join('')}</div>` : ''}
+        ${refLeagues.length ? RUI.refereeSpace(refLeagues) : ''}
         ${sp.otherSpaces ? `<p class="neutral">${esc(t('web_android_spaces'))}</p>` : ''}
         <a class="btn primary block" href="#/code">${ICON.key}<span>${esc(t('lobby_code'))}</span></a>
       </main>`;
@@ -340,6 +347,19 @@ const PAGES = {
       ${S.android ? `<section class="card">${isIos() ? '' : `<p class="label">${esc(t('web_android_title'))}</p>`}${androidBlock()}</section>` : ''}
       <a class="danger-link" href="#/me/delete"><b>${esc(t('delete_account_title'))}</b><small>${esc(t('delete_account_hint'))}</small></a>
     </main>`;
+  },
+
+  // ---- Refereeing: «Mis partidos a pitar» and the report (acta) ----
+
+  async ref(route, token) {
+    setClub(ROOTS_RED);
+    if (route.sub) return actaPage(route.sub, token);
+    const [leagues, fixtures] = await Promise.all([S.backend.refereeLeagues(), S.backend.refereeFixtures()]);
+    if (token !== S.token) return null;
+    const pick = route.params.get('league');
+    const leagueId = leagues.some((l) => l.leagueId === pick) ? pick : null;
+    const today = zoned(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Madrid').date;
+    return `${topBar({ title: t('referee_home_title'), back: '#/' })}<main class="page ref-page">${RUI.refereeList({ leagues, fixtures, today, leagueId })}</main>`;
   },
 
   // ---- Team space ----
@@ -517,6 +537,214 @@ function deletePage() {
   </main>`;
 }
 
+// ---------- The referee's report (acta) ----------
+
+/** Loads one fixture's report (the head comes from my fixtures); null = not mine (any more). */
+async function loadActa(fixtureId, withHeader = true) {
+  const fixture = withHeader || S.acta?.fixture?.id !== fixtureId
+    ? (await S.backend.refereeFixtures()).find((f) => f.id === fixtureId) ?? null : S.acta.fixture;
+  if (!fixture) return null;
+  const data = await S.backend.report(fixtureId);
+  if (!data) return null;
+  const keep = S.acta?.fixture?.id === fixtureId ? S.acta : null;
+  return { fixture, ...data, failed: keep?.failed ?? null, stale: false };
+}
+
+const actaShell = (body) => `${topBar({ title: t('report_title'), back: '#/ref' })}<main class="page acta">${body}</main>`;
+
+async function actaPage(fixtureId, token) {
+  const a = await loadActa(fixtureId, true);
+  if (token !== S.token) return null;
+  S.acta = a;
+  if (!a) return actaShell(empty(t('web_ref_gone')));
+  startActaTimers(fixtureId, token);
+  return actaShell(RUI.actaBody(a));
+}
+
+const onActa = (fixtureId) => parseRoute().name === 'ref' && parseRoute().sub === fixtureId && S.acta?.fixture?.id === fixtureId;
+
+/** The clock and the 2-minute countdowns tick every second; the report is read again every REPORT_POLL_MS. */
+function startActaTimers(fixtureId, token) {
+  clearInterval(S.tick);
+  let since = 0;
+  S.tick = setInterval(() => {
+    if (token !== S.token || !onActa(fixtureId)) { clearInterval(S.tick); return; }
+    const a = S.acta, now = Date.now();
+    const clock = document.getElementById('acta-clock');
+    if (clock) clock.textContent = RUI.clockNow(a.report, now);
+    const fs = document.getElementById('acta-futsal');
+    if (fs) fs.innerHTML = RUI.futsalStatus(a, RF.abilities(a, now), now);
+    since += 1000;
+    if (since >= REPORT_POLL_MS && document.visibilityState === 'visible' && !S.actaBusy && !document.querySelector('dialog[open]')) { since = 0; pollActa(fixtureId); }
+  }, 1000);
+}
+
+async function pollActa(fixtureId) {
+  try {
+    const fresh = await loadActa(fixtureId, false);
+    if (!onActa(fixtureId)) return;
+    const before = JSON.stringify([S.acta.report, S.acta.events, S.acta.roster, S.acta.mvp, S.acta.stale]);
+    if (!fresh) { S.acta = null; return render(); }
+    S.acta = { ...fresh, failed: S.acta.failed };
+    if (JSON.stringify([fresh.report, fresh.events, fresh.roster, fresh.mvp, false]) !== before) redrawActa();
+  } catch (e) {
+    if (!onActa(fixtureId)) return;
+    if (!S.acta.stale) { S.acta.stale = e?.kind === 'network'; redrawActa(); }
+  }
+}
+
+/** Puts the current report on screen without a new route render (keeps the scroll). */
+function redrawActa() {
+  const main = root.querySelector('main.acta');
+  if (main && S.acta) main.innerHTML = RUI.actaBody(S.acta);
+}
+
+const refusalText = (e) => t(RF.refusal(e?.detail) ?? (e?.kind === 'not_allowed' ? 'league_error_not_allowed' : 'backend_error_unknown'));
+
+/**
+ * One write of the report. Without connection nothing is queued: the screen says «Sin conexión, no se ha guardado»
+ * with «Reintentar» (the same write again). A refusal is said once and the report is read again.
+ */
+async function actaWrite(action) {
+  const id = S.acta?.fixture?.id;
+  if (!id || S.actaBusy) return false;
+  S.actaBusy = true;
+  try {
+    await action();
+    if (S.acta) S.acta.failed = null;
+    await refreshActa(id);
+    return true;
+  } catch (e) {
+    if (e?.kind === 'network') { if (S.acta) S.acta.failed = action; redrawActa(); }
+    else { toast(refusalText(e), 'error'); await refreshActa(id).catch(() => {}); }
+    return false;
+  } finally { S.actaBusy = false; }
+}
+
+async function refreshActa(fixtureId) {
+  const fresh = await loadActa(fixtureId, false).catch((e) => { if (e?.kind === 'network') return undefined; throw e; });
+  if (fresh === undefined) { if (S.acta) { S.acta.stale = true; redrawActa(); } return; }
+  if (!onActa(fixtureId) && S.acta?.fixture?.id !== fixtureId) return;
+  if (!fresh) { S.acta = null; return render(); }
+  S.acta = { ...fresh, failed: S.acta?.failed ?? null };
+  redrawActa();
+}
+
+async function onActaNext() {
+  const a = S.acta;
+  const ab = a && RF.abilities(a);
+  if (!ab?.next) return;
+  const step = ab.next;
+  if (step.phase === 'final' && !confirm(t('web_ref_final_confirm'))) return;
+  const ok = await actaWrite(() => S.backend.setReportPhase(a.fixture.id, step));
+  // 0045: the referee's «Final» asks for the match MVP (skippable, can be picked later).
+  if (ok && step.phase === 'final' && S.acta && !S.acta.mvp) mvpDialog();
+}
+
+function onActaTimeout(side) {
+  const a = S.acta;
+  if (!a || !RF.abilities(a).canCallTimeout(side)) return;
+  const m = RF.clockMinute(a.report, Date.now());
+  const draft = { side, kind: 'timeout', minute: m?.minute ?? null, added: m?.added ?? 0, person: null, assist: null };
+  actaWrite(() => S.backend.addReportEvent(a.fixture.id, draft));
+}
+
+/** A bottom sheet whose form is rebuilt by [draw]; resolves when closed. */
+function sheet(draw, wire) {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'sheet';
+  document.body.append(dlg);
+  const close = () => { dlg.close(); dlg.remove(); };
+  const paint = () => { dlg.innerHTML = draw(); wire(dlg, paint, close); dlg.querySelector('[data-close]')?.addEventListener('click', close); };
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  paint();
+  dlg.showModal();
+  return dlg;
+}
+
+/** «Apuntar en el acta» / «Editar esta línea» (Android's ReportEventDialog and MatchReportViewModel.saveEvent). */
+function eventDialog(kind, side, editing = null) {
+  const a = S.acta;
+  if (!a || !RF.abilities(a).canWriteLines) return;
+  const clock = RF.clockMinute(a.report, Date.now());
+  const d = {
+    kind, side, editing, busy: false, error: '', badMinute: false,
+    person: editing ? RUI.rosterKey(editing.person) : '', assist: editing ? RUI.rosterKey(editing.assist) : '',
+    minute: editing ? RF.formatMinute(editing.minute, editing.added) : clock ? RF.formatMinute(clock.minute, clock.added) : '',
+  };
+  sheet(() => RUI.eventForm(a, d), (dlg, paint, close) => {
+    const form = dlg.querySelector('form');
+    const keep = () => { d.minute = form.minute.value; };
+    dlg.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { keep(); d.kind = b.dataset.kind; d.error = ''; d.badMinute = false; if (d.kind !== 'goal') d.assist = ''; paint(); }));
+    dlg.querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => {
+      keep(); if (d.side !== b.dataset.side) { d.side = b.dataset.side; d.person = ''; d.assist = ''; } d.error = ''; paint();
+    }));
+    form.addEventListener('change', (e) => {
+      if (e.target.name === 'person') { keep(); d.person = e.target.value; if (d.assist === d.person) d.assist = ''; paint(); }
+      if (e.target.name === 'assist') d.assist = e.target.value;
+    });
+    dlg.querySelector('[data-remove]')?.addEventListener('click', async () => {
+      if (!confirm(t('report_edit_remove_confirm'))) return;
+      close();
+      actaWrite(() => S.backend.deleteReportEvent(editing.id));
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (d.busy) return;
+      keep();
+      const minute = RF.parseMinute(d.minute);
+      if (!minute) { d.badMinute = true; d.error = ''; return paint(); }
+      const people = a.roster.filter((p) => p.side === d.side);
+      const person = d.kind === 'timeout' ? null : people.find((p) => RUI.rosterKey(p) === d.person) ?? null;
+      const assist = d.kind === 'goal' ? people.find((p) => RUI.rosterKey(p) === d.assist) ?? null : null;
+      // 0047: a yellow to a player already booked in this report is his second yellow.
+      const kind2 = RF.cardKind(d.kind, person, a.events, editing?.id ?? null);
+      const draft = { side: d.side, kind: kind2, minute: minute.minute, added: minute.added, person, assist };
+      const p = a.report.periods ?? RF.DEFAULT_PERIODS;
+      const timeoutGone = kind2 === 'timeout' && !RF.timeoutLeft(a.events, d.side, RF.halfOfMinute(minute.minute ?? 0, p), a.report.timeouts, p, a.report.secondHalfAt, editing?.id ?? null);
+      const bad = RF.checkEvent(draft, a.fixture.home.id, a.fixture.away.id, a.roster, a.report.gameFormat === '5');
+      if (bad || timeoutGone) { d.badMinute = false; d.error = t(bad ? 'league_error_bad_event' : 'league_error_timeouts_used_up'); return paint(); }
+      d.busy = true; d.error = ''; d.badMinute = false; paint();
+      try {
+        if (editing) await S.backend.updateReportEvent(editing.id, draft); else await S.backend.addReportEvent(a.fixture.id, draft);
+        close();
+        if (S.acta) S.acta.failed = null;
+        await refreshActa(a.fixture.id);
+      } catch (err) {
+        d.busy = false;
+        d.error = err?.kind === 'network' ? t('web_ref_offline') : refusalText(err);
+        paint();
+      }
+    });
+  });
+}
+
+/** «Elige el MVP del partido» (0045): both rosters; «Ahora no» leaves it for later. */
+function mvpDialog() {
+  const a = S.acta;
+  if (!a) return;
+  const d = { picked: a.mvp?.id ? `${a.mvp.kind}:${a.mvp.id}` : '', busy: false, error: '' };
+  sheet(() => RUI.mvpForm(a, d), (dlg, paint, close) => {
+    const form = dlg.querySelector('form');
+    form.addEventListener('change', (e) => { if (e.target.name === 'mvp') d.picked = e.target.value; });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (d.busy) return;
+      const person = a.roster.find((p) => RUI.rosterKey(p) === d.picked) ?? null;
+      d.busy = true; d.error = ''; paint();
+      try {
+        await S.backend.setReportMvp(a.fixture.id, person);
+        close();
+        await refreshActa(a.fixture.id);
+      } catch (err) {
+        d.busy = false;
+        d.error = err?.kind === 'network' ? t('web_ref_offline') : refusalText(err);
+        paint();
+      }
+    });
+  });
+}
+
 // ---------- Reply dialog ----------
 
 function replyDialog(type, day, current) {
@@ -657,6 +885,12 @@ root.addEventListener('click', async (e) => {
     return render();
   }
   if (act === 'reply') return onReply(el);
+  if (act === 'acta-next') return onActaNext();
+  if (act === 'acta-ev') return eventDialog(el.dataset.kind, el.dataset.side);
+  if (act === 'acta-timeout') return onActaTimeout(el.dataset.side);
+  if (act === 'acta-edit') { const ev = S.acta?.events.find((x) => x.id === el.dataset.id); if (ev) eventDialog(ev.kind, ev.side, ev); return; }
+  if (act === 'acta-mvp') return mvpDialog();
+  if (act === 'acta-retry') { const again = S.acta?.failed; if (again) actaWrite(again); return; }
   if (act === 'delete') {
     S.del.busy = true; S.del.error = ''; render();
     try {
@@ -692,7 +926,8 @@ function afterSignOut() {
   render();
 }
 
-window.addEventListener('hashchange', render);
+// Leaving a screen closes its open sheet (a report line dialog belongs to the report it was opened on).
+window.addEventListener('hashchange', () => { document.querySelectorAll('dialog.sheet').forEach((d) => { d.close(); d.remove(); }); render(); });
 // No realtime on the web yet: read again whenever the app comes back to the front.
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.user) { S.ctx.clear(); render(); } });
 

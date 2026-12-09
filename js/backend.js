@@ -27,7 +27,7 @@ export async function createBackend(location) {
   if (demoAllowed(location, config)) {
     const { createFakeAdapter } = await import('./data-fake.js');
     const p = new URLSearchParams(location.search);
-    return createFakeAdapter({ signedOut: p.has('signedout'), ageCheck: p.has('age'), empty: p.has('empty') });
+    return createFakeAdapter({ signedOut: p.has('signedout'), ageCheck: p.has('age'), empty: p.has('empty'), offline: p.has('offline') });
   }
   if (!config?.supabaseUrl || !config?.supabaseAnonKey) return null;
   const { createSupabaseAdapter } = await import('./data-supabase.js');
