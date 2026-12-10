@@ -71,20 +71,22 @@ export function validateReply(type, arrivalTime, reason) {
 }
 
 /**
- * Who is expected on a day: the called-up players of a match (while nobody is called up yet, the active
- * squad). A training has no call-up (TrainingSquad, 2026-12-09): everybody active, answered or not, plus whoever
- * left but is in its `callups` rows or answered ([replies], by player id). Staff records never count.
+ * Who is expected on a day (DayAnswers, owner rule 2026-12-10): a training or a match whose call-up is not confirmed
+ * yet is answered by the whole squad (TrainingSquad): everybody active, answered or not, plus whoever left but is in
+ * its `callups` rows or answered ([replies], by player id). Once a match's call-up is confirmed, only the called-up.
+ * Staff records never count.
  */
 export function expected(day, players, callupIds, replies = {}) {
-  const squad = players.filter((p) => p.active && !p.isStaff);
-  if (isTraining(day)) {
+  if (wholeSquad(day)) {
     const kept = new Set(callupIds);
     return players.filter((p) => !p.isStaff && (p.active || kept.has(p.id) || replies[p.id]));
   }
-  if (callupIds.length === 0) return squad;
   const ids = new Set(callupIds);
   return players.filter((p) => ids.has(p.id) && !p.isStaff);
 }
+
+/** Whether the whole squad answers the day: a training, or a match whose call-up is not confirmed. */
+export const wholeSquad = (day) => isTraining(day) || !day.callupConfirmed;
 
 const ORDER = ['none', 'cant_go', 'late', 'going'];
 

@@ -47,6 +47,17 @@ export const board = (scope, ruleRows, playerRows, sanctionRows) => ({
 export const EMPTY_BOARD = (scope) => board(scope, [], [], []);
 
 /**
+ * The team's own players named as the rest of the app does (displayName: nickname, else name; owner review
+ * 2026-12-10). [players] are the team's records; other rows keep the server's name and a hidden name stays hidden.
+ */
+export function withNames(b, players) {
+  const names = new Map((players ?? []).map((p) => [p.id, p.displayName]));
+  if (!names.size) return b;
+  const rename = (x) => (x.playerName && x.playerId && names.get(x.playerId) ? { ...x, playerName: names.get(x.playerId) } : x);
+  return { ...b, players: b.players.map(rename), sanctions: b.sanctions.map(rename) };
+}
+
+/**
  * Which scope a team's «Tarjetas» reads: its shared league when `my_leagues` lists one for it (a team row: not managed
  * by me, this team, with its league team; first by name, the latest season first), else the team's own league days.
  */

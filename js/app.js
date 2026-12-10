@@ -518,7 +518,7 @@ const PAGES = {
         <div class="count late"><b>${counts.late}</b><span>${esc(t('counter_late'))}</span></div>
         <div class="count no"><b>${counts.cant_go}</b><span>${esc(t('counter_cant_go'))}</span></div>
         <div class="count"><b>${counts.none}</b><span>${esc(t('counter_no_answer'))}</span></div></div>
-      <h2 class="label">${esc(d.kind === 'training' ? t('match_squad_count', people.length) : t('match_callup'))}
+      <h2 class="label">${esc(R.wholeSquad(d) ? t('match_squad_count', people.length) : t('match_callup'))}
         ${d.kind !== 'training' && !d.callupConfirmed ? `<span class="tag small">${esc(t('match_callup_draft'))}</span>` : ''}</h2>
       ${rows.length ? `<ul class="list">${rowsHtml}</ul>` : empty(t('match_callup_empty'))}` : ''}`);
   },
@@ -532,8 +532,13 @@ const PAGES = {
     const seg = `<div class="segs" role="tablist">${segTab('squad', t('nav_squad'))}${segTab('table', t('table_title'))}${segTab('cards', t('cards_tab'))}</div>`;
     if (tab === 'cards') {
       // «Tarjetas» (0059), read only: the team's shared league when it has one, else its own league matches.
-      const board = await S.backend.cardBoard({ teamId: ctx.team.id, seasonId: ctx.seasonId });
+      const [raw, players] = await Promise.all([
+        S.backend.cardBoard({ teamId: ctx.team.id, seasonId: ctx.seasonId }),
+        S.backend.players(ctx).catch(() => []),
+      ]);
       if (token !== S.token) return null;
+      // Own players by nickname as everywhere else (owner review 2026-12-10).
+      const board = C.withNames(raw, players);
       return teamShell(ctx, 'team', seg + CUI.cardsBody(board, { myPlayerId: ctx.playerId }));
     }
     if (tab === 'squad') {
