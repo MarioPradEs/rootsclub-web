@@ -1,7 +1,7 @@
 {
-  "versionCode": 20,
-  "versionName": "0.0.19",
+  "versionCode": 21,
+  "versionName": "0.0.20",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Aprobar solo como entrenador ya no crea ficha de jugador."
+  "notes": "Partido sin convocatoria confirmada: cuenta a toda la plantilla y deja responder."
 }
