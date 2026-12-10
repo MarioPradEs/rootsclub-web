@@ -116,7 +116,7 @@ export function replyButtons(d, teamId, reply, open) {
 /** The date badge of list rows. */
 export function dateBadge(date) {
   const b = badge(date, lang());
-  return `<span class="dbadge" aria-hidden="true"><small>${esc(b.wd)}</small><b>${esc(b.day)}</b></span>`;
+  return `<span class="dbadge" aria-hidden="true"><small>${esc(b.wd)}</small><b>${esc(b.day)}</b><small>${esc(b.mon)}</small></span>`;
 }
 
 export const longDate = (date) => formatDate(date, lang(), { weekday: 'long', month: 'long' });

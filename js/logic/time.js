@@ -63,7 +63,8 @@ export function formatDate(date, lang, { weekday = 'short', month = 'short', yea
 /** Short weekday + day number for the calendar badge: { wd: 'MIÉ', day: '10' }. */
 export function badge(date, lang) {
   const wd = new Intl.DateTimeFormat(locale(lang), { timeZone: 'UTC', weekday: 'short' }).format(utc(date)).replace('.', '');
-  return { wd: wd.toUpperCase(), day: String(Number(date.slice(8, 10))) };
+  const mon = new Intl.DateTimeFormat(locale(lang), { timeZone: 'UTC', month: 'short' }).format(utc(date)).replace('.', '');
+  return { wd: wd.toUpperCase(), day: String(Number(date.slice(8, 10))), mon: mon.toUpperCase() };
 }
 
 /** 'today' | 'tomorrow' | null, for the agenda headings. */
