@@ -1,6 +1,6 @@
 // The web's own version and the «Hay una versión nueva» rules. sw.js names its cache `roots-web-<WEB_VERSION>`
 // (tests check they match): bump both when publishing a web change.
-export const WEB_VERSION = 'v11';
+export const WEB_VERSION = 'v12';
 
 /** How often the page asks the server for a newer sw.js (on load and when the tab comes back). */
 export const UPDATE_CHECK_MS = 30 * 60 * 1000;
