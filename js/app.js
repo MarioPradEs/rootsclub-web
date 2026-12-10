@@ -1220,7 +1220,8 @@ document.addEventListener('click', (e) => {
   if (b.dataset.up === 'later') { S.update.dismissed = true; return showUpdate(); }
   if (!bannerState({ waiting: !!S.update.waiting, dismissed: false, hash: location.hash }).canUpdate) return;
   S.update.asked = true;
-  S.update.waiting?.postMessage('SKIP_WAITING');
+  // The registration's current waiting worker: the one remembered may be stale (a newer one installed meanwhile).
+  (swReg?.waiting ?? S.update.waiting)?.postMessage('SKIP_WAITING');
 });
 
 function waitingFound(worker) {
