@@ -1,7 +1,7 @@
 // HTML of the referee's screens on the web («Arbitraje»: my fixtures and the live report), mirroring the Android
 // RefereeHome and MatchReportScreen. Pure builders: they read a state object and return markup (all data via esc()).
 import { t, tp } from './i18n.js';
-import { esc, attr, ICON, shield, shortDate, requiredLabel, requiredNote } from './ui.js';
+import { esc, attr, ICON, shield, leagueLogo, shortDate, requiredLabel, requiredNote } from './ui.js';
 import { crestInitials, mapsUrl } from './logic/mapping.js';
 import * as R from './logic/referee.js';
 import * as C from './logic/cards.js';
@@ -14,8 +14,8 @@ const PLUS = svg('<path d="M12 5v14M5 12h14"/>');
 const card = (colour, cls = '') => `<span class="cardi ${cls}" style="background:${colour}" aria-hidden="true"></span>`;
 const YELLOW = '#F2B705', RED = '#D32F2F';
 
-/** A side as the shield draws it (initials in its colour); a side not known yet is a grey «?». */
-export const sideCrest = (s, size) => shield({ colour: s.colour, initials: s.id ? crestInitials(s.name) : '?' }, size);
+/** A side's crest (its uploaded image, else the initials in its colour); a side not known yet is a grey «?». */
+export const sideCrest = (s, size) => shield({ colour: s.colour, initials: s.id ? crestInitials(s.name) : '?', crestPath: s.id ? s.crestPath : null }, size);
 export const sideName = (s) => (s.id ? s.name : t('web_ref_tbd'));
 
 /** «Jornada 6 · mié 9 dic · 20:00». */
@@ -51,7 +51,7 @@ function fixtureCard(f, showLeague, done) {
     ? `<a class="btn primary" href="#/ref/${attr(f.id)}">${esc(t(f.played || f.role === 'assistant' ? 'report_open' : 'referee_open_report'))}</a>`
     : `<p class="note">${esc(t('report_sides_unknown'))}</p>`;
   return `<article class="card fx">
-    ${showLeague ? `<p class="fx-league">${esc(f.leagueName)}</p>` : ''}
+    ${showLeague ? `<p class="fx-league">${leagueLogo(f.logoPath, 18)}<span>${esc(f.leagueName)}</span></p>` : ''}
     <div class="fx-head"><span>${esc(fixtureHead(f))}</span>${f.role === 'assistant' ? `<span class="tag small">${esc(t('referee_assistant'))}</span>` : ''}</div>
     <div class="fx-teams">${side(f.home)}<b class="fx-score">${f.played ? `${f.homeGoals} – ${f.awayGoals}` : 'vs'}</b>${side(f.away)}</div>
     ${ground ? `<p class="fx-ground">${ICON.pin}<span>${esc(ground)}</span></p>` : ''}
@@ -68,7 +68,7 @@ export function refereeList({ leagues, fixtures, today, leagueId }) {
   const section = (key, list, done = false) => (list.length ? `<h2 class="label">${esc(t(key))}</h2>${list.map((f) => fixtureCard(f, several && !leagueId, done)).join('')}` : '');
   const chips = several ? `<div class="chips" role="group">
       <a class="chip ${leagueId ? '' : 'on'}" href="#/ref" ${leagueId ? '' : 'aria-current="true"'}>${esc(t('agenda_all'))}</a>
-      ${leagues.map((l) => `<a class="chip ${leagueId === l.leagueId ? 'on' : ''}" href="#/ref?league=${attr(l.leagueId)}" ${leagueId === l.leagueId ? 'aria-current="true"' : ''}>${esc(l.leagueName)}</a>`).join('')}</div>` : '';
+      ${leagues.map((l) => `<a class="chip ${leagueId === l.leagueId ? 'on' : ''}" href="#/ref?league=${attr(l.leagueId)}" ${leagueId === l.leagueId ? 'aria-current="true"' : ''}>${leagueLogo(l.logoPath, 16)}${esc(l.leagueName)}</a>`).join('')}</div>` : '';
   const nothing = !parts.today.length && !parts.coming.length && !parts.done.length;
   return `${chips}<p class="note">${esc(t('referee_home_hint'))}</p>
     ${nothing ? `<p class="empty">${esc(t('referee_home_empty'))}</p>` : ''}
@@ -177,7 +177,7 @@ export function actaBody(a, now = Date.now()) {
   const timeline = `<section class="card"><p class="label">${esc(t('live_events'))}</p>
       ${a.events.length ? (ab.canWriteLines ? `<p class="note">${esc(t('report_edit_hint'))}</p>` : '') : `<p class="muted">${esc(t('live_no_events'))}</p>`}
       ${lines ? `<ul class="tl">${lines}</ul>` : ''}</section>`;
-  return `${caption ? `<p class="caption">${esc(caption)}</p>` : ''}${board}${status}${offline}${stale}${whistle}${controls}${ab.sidesKnown ? sanctionedCard(a) : ''}${mvpCard}${timeline}${guestsCard(a, ab)}`;
+  return `${caption ? `<p class="caption">${f.leagueName ? leagueLogo(f.logoPath, 16) : ''}${esc(caption)}</p>` : ''}${board}${status}${offline}${stale}${whistle}${controls}${ab.sidesKnown ? sanctionedCard(a) : ''}${mvpCard}${timeline}${guestsCard(a, ab)}`;
 }
 
 /**

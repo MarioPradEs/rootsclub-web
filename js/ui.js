@@ -1,6 +1,8 @@
 // Small HTML builders shared by the screens. Everything that comes from data goes through esc().
 import { t, lang } from './i18n.js';
 import { formatDate, shortTime, badge } from './logic/time.js';
+import { isStoragePath } from './logic/crests.js';
+import { crestInitials } from './logic/mapping.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const attr = esc;
@@ -24,12 +26,47 @@ export const ICON = {
   note: svg('<path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/>'),
 };
 
-/** The shield crest with the team's initials in its colour (crests in Storage are not loaded by the web yet). */
-export function shield(team, size = 40) {
-  const fill = team?.colour ?? '#C62828';
+/** The plain shield: the team's initials in its colour (also the fallback of a crest image that is missing or fails). */
+export function initialsShield(team, size = 40) {
+  const fill = team?.colour || '#C62828';
   return `<svg class="shield" width="${size}" height="${Math.round(size * 1.12)}" viewBox="0 0 52 58" aria-hidden="true">
     <path d="M26 2 L49 9 V28 C49 43 39 51 26 56 C13 51 3 43 3 28 V9 Z" fill="${attr(fill)}" stroke="rgba(255,255,255,.9)" stroke-width="2.5"/>
     <text x="26" y="35" text-anchor="middle" font-family="Barlow Condensed, Arial Narrow, sans-serif" font-weight="800" font-size="20" fill="#fff">${esc(team?.initials ?? '')}</text></svg>`;
+}
+
+// Signed URLs of crests already known (js/crests.js wires the cache once the backend is up); none = initials only.
+let crestUrl = () => null;
+/** Sets how [shield] finds the signed URL of a stored crest (null = not known yet). */
+export function useCrestUrls(lookup) { crestUrl = typeof lookup === 'function' ? lookup : () => null; }
+
+/**
+ * A team's crest: its uploaded image (`team.crestPath`, a path of the private `team-media` bucket) in the same box as
+ * the shield, else the initials shield. A crest whose signed URL is not known yet draws the shield and is swapped for
+ * the image by js/crests.js; an image that fails goes back to the shield there too.
+ */
+export function shield(team, size = 40) {
+  const plain = initialsShield(team, size);
+  const path = team?.crestPath;
+  if (!isStoragePath(path)) return plain;
+  const box = `class="crest" data-crest="${attr(path)}" data-colour="${attr(team?.colour ?? '')}" data-initials="${attr(team?.initials ?? '')}" data-size="${size}"`;
+  const url = crestUrl(path);
+  return url ? `<span ${box}>${crestImg(url, size)}</span>` : `<span ${box}>${plain}</span>`;
+}
+
+/** The crest image itself: same box as the shield, contained, decorative (the name is always next to it). */
+export const crestImg = (url, size) =>
+  `<img class="crest-img" src="${attr(url)}" width="${size}" height="${Math.round(size * 1.12)}" alt="" aria-hidden="true" loading="lazy" decoding="async">`;
+
+/** A rival's crest (grey initials shield when it has none, as Android's TeamCrest for a rival). */
+export const rivalShield = (name, crestPath, size = 40) => shield({ colour: RIVAL_GREY, initials: crestInitials(name), crestPath }, size);
+const RIVAL_GREY = '#8A919C';
+
+/** A league's logo, or nothing when it has none (the league name is always next to it). */
+export function leagueLogo(path, size = 20) {
+  if (!isStoragePath(path)) return '';
+  const url = crestUrl(path);
+  // No fallback drawing: an unknown or failed logo leaves the box empty (js/crests.js removes it on error).
+  return `<span class="crest logo" data-crest="${attr(path)}" data-logo="1" data-size="${size}">${url ? crestImg(url, size) : ''}</span>`;
 }
 
 export const kindLabel = (k) => t({ league_match: 'day_kind_league', friendly: 'day_kind_friendly', tournament: 'day_kind_tournament', training: 'day_kind_training' }[k]);

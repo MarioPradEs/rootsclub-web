@@ -9,6 +9,7 @@ import { zoned } from './logic/time.js';
 import * as ref from './logic/referee.js';
 import * as votesLogic from './logic/votes.js';
 import * as cards from './logic/cards.js';
+import { BUCKET, SIGN_CHUNK } from './logic/crests.js';
 
 export const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
 
@@ -45,10 +46,10 @@ export function classify(error) {
   return 'unknown';
 }
 
-const TEAM_COLS = 'id,name,club_colour,league,timezone,currency,invite_code,reminder_weekday,ground,ground_address,ground_url,club_id,category';
+const TEAM_COLS = 'id,name,club_colour,league,timezone,currency,invite_code,reminder_weekday,ground,ground_address,ground_url,club_id,category,crest_path';
 const DAY_COLS = 'id,team_id,season_id,kind,date,starts_at,meet_at,place,place_address,place_url,kit_id,status,status_reason,notes,reply_by,home_away,rival_id,rival_name,matchday,goals_for,goals_against,callup_confirmed';
 const PLAYER_COLS = 'id,team_id,name,nickname,shirt_number,position,line,injured,is_active,is_captain,is_staff';
-const RIVAL_COLS = 'id,team_id,name,ground,ground_address,ground_url';
+const RIVAL_COLS = 'id,team_id,name,ground,ground_address,ground_url,crest_path';
 const MEMBER_COLS = 'id,team_id,user_id,player_id,status';
 
 export async function createSupabaseAdapter(config, { importer = (u) => import(u) } = {}) {
@@ -90,6 +91,28 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
 
   return {
     demo: false,
+
+    /**
+     * Signed URLs of crests and league logos in the private `team-media` bucket (Storage policies decide who reads
+     * each one, as Android's downloadAuthenticated). Returns [{ path, signedUrl }]; a path it may not read comes back
+     * without a URL. Throws on a network failure (the cache asks again later).
+     */
+    async crestUrls(paths, seconds) {
+      const out = [];
+      for (let i = 0; i < paths.length; i += SIGN_CHUNK) {
+        const chunk = paths.slice(i, i + SIGN_CHUNK);
+        let res;
+        try { res = await sb.storage.from(BUCKET).createSignedUrls(chunk, seconds); } catch (e) { throw new BackendError(classify(e), e); }
+        if (res.error) {
+          // Offline: ask again later. Anything else (not allowed, …): no image for these, initials meanwhile.
+          if (classify(res.error) === 'network') throw new BackendError('network', res.error);
+          for (const path of chunk) out.push({ path, signedUrl: null });
+          continue;
+        }
+        for (const r of res.data ?? []) out.push({ path: r.path, signedUrl: r.error ? null : r.signedUrl ?? null });
+      }
+      return out;
+    },
 
     async user() {
       const { data } = await sb.auth.getSession();
@@ -337,8 +360,15 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
 
     // ---- Refereeing (SupabaseLeagueReferees, 0043–0056): every write is an RPC with its own checks ----
 
-    async refereeLeagues() { return (await q(sb.rpc('my_referee_leagues'))).map(ref.league); },
-    async refereeFixtures() { return (await q(sb.rpc('my_referee_fixtures'))).map(ref.fixture); },
+    // League logos come from my_league_brands (0049), best effort as SupabaseLeagueReferees does.
+    async refereeLeagues() {
+      const [rows, brands] = await Promise.all([q(sb.rpc('my_referee_leagues')), soft(sb.rpc('my_league_brands'), [])]);
+      return ref.withLogos(rows.map(ref.league), brands);
+    },
+    async refereeFixtures() {
+      const [rows, brands] = await Promise.all([q(sb.rpc('my_referee_fixtures')), soft(sb.rpc('my_league_brands'), [])]);
+      return ref.withLogos(rows.map(ref.fixture), brands);
+    },
 
     /** One fixture's report: head (+ periods 0048 and rules 0056, best effort), lines, both rosters and the official MVP. */
     async report(fixtureId) {

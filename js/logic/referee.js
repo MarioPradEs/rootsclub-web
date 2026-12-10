@@ -346,8 +346,15 @@ const instant = (text) => { if (!text) return null; const t = Date.parse(text); 
 const phaseOf = (code) => (PHASES.includes(code) ? code : 'ready');
 const DEFAULT_SIDE_COLOUR = '#455A64';
 
-function sideOf(id, name, colour) {
-  return id ? { id, name: name ?? '', colour: colour || DEFAULT_SIDE_COLOUR } : { id: '', name: '', colour: '#8A919C' };
+function sideOf(id, name, colour, crest = null) {
+  const crestPath = typeof crest === 'string' && crest.trim() ? crest.trim() : null;
+  return id ? { id, name: name ?? '', colour: colour || DEFAULT_SIDE_COLOUR, crestPath } : { id: '', name: '', colour: '#8A919C', crestPath: null };
+}
+
+/** Adds each league's logo (`my_league_brands`, 0049) to referee leagues or fixtures by leagueId; none = null. */
+export function withLogos(list, brands) {
+  const logos = new Map((brands ?? []).filter((b) => b?.league_id).map((b) => [b.league_id, typeof b.logo_path === 'string' && b.logo_path.trim() ? b.logo_path.trim() : null]));
+  return list.map((x) => ({ ...x, logoPath: logos.get(x.leagueId) ?? null }));
 }
 
 /** `my_referee_leagues`. */
@@ -361,7 +368,8 @@ export function fixture(row) {
     role: row.role === 'assistant' ? 'assistant' : 'main', matchday: row.matchday ?? null, date: row.date ?? null,
     kickOff: row.kick_off ? String(row.kick_off).slice(0, 5) : null,
     ground: { ground: row.ground ?? '', address: row.ground_address ?? '', url: row.ground_url ?? null },
-    home: sideOf(row.home_team_id, row.home_name, row.home_colour), away: sideOf(row.away_team_id, row.away_name, row.away_colour),
+    home: sideOf(row.home_team_id, row.home_name, row.home_colour, row.home_crest_path),
+    away: sideOf(row.away_team_id, row.away_name, row.away_colour, row.away_crest_path),
     homeGoals: played ? row.home_goals : null, awayGoals: played ? row.away_goals : null, played,
     phase: phaseOf(row.phase), status: row.status === 'validated' ? 'validated' : 'pending', maxGuests: row.max_guests ?? 0,
   };

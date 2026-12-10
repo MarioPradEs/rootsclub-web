@@ -39,8 +39,12 @@ export function team(row, seasonName = '') {
     groundUrl: row.ground_url ?? null,
     category: row.category ?? null,
     initials: crestInitials(row.name),
+    crestPath: crestPathOf(row.crest_path),
   };
 }
+
+/** A stored crest path (`team-media` bucket), null when blank. */
+export const crestPathOf = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
 export function player(row) {
   return {
@@ -72,6 +76,7 @@ export function day(row, rivalsById, zone) {
     statusReason: row.status_reason ?? '',
     homeAway: row.home_away ?? null,
     rivalName: rival?.name || row.rival_name || '',
+    rivalCrestPath: crestPathOf(rival?.crest_path),
     rivalGround: rival ? { ground: rival.ground ?? '', address: rival.ground_address ?? '', url: rival.ground_url ?? null } : null,
     matchday: row.matchday ?? null,
     goalsFor: row.goals_for ?? null,
@@ -136,7 +141,7 @@ export function standings(rows, seasonId) {
   return rows.filter((r) => !seasonId || r.season_id === seasonId)
     .map((r) => {
       const gf = r.goals_for ?? 0, ga = r.goals_against ?? 0;
-      return { us: r.rival_id == null, name: r.name ?? '', played: r.played ?? 0, won: r.won ?? 0, drawn: r.drawn ?? 0, lost: r.lost ?? 0, gf, ga, gd: gf - ga, points: (r.won ?? 0) * 3 + (r.drawn ?? 0) };
+      return { us: r.rival_id == null, name: r.name ?? '', crestPath: crestPathOf(r.crest_path), played: r.played ?? 0, won: r.won ?? 0, drawn: r.drawn ?? 0, lost: r.lost ?? 0, gf, ga, gd: gf - ga, points: (r.won ?? 0) * 3 + (r.drawn ?? 0) };
     })
     .sort((a, b) => b.points - a.points || b.gd - a.gd || b.gf - a.gf || a.name.localeCompare(b.name, 'es'))
     .map((r, i) => ({ ...r, pos: i + 1 }));

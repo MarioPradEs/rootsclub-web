@@ -15,9 +15,10 @@ import { where, mapsUrl, squadByLine, sumNumbers } from './logic/mapping.js';
 import { versionFile, parseAndroidVersion, isIosAgent } from './logic/android.js';
 import * as J from './logic/join.js';
 import * as JUI from './join-ui.js';
+import { installCrests } from './crests.js';
 import { WEB_VERSION, updateDue, bannerState, shouldReload } from './logic/version.js';
 import {
-  esc, attr, ICON, shield, kindLabel, dayTitle, versus, timeLine, statusTag, replyPill, replyButtons,
+  esc, attr, ICON, shield, rivalShield, kindLabel, dayTitle, versus, timeLine, statusTag, replyPill, replyButtons,
   dateBadge, longDate, shortDate, topBar, empty, loading, requiredLabel, requiredNote,
 } from './ui.js';
 
@@ -150,7 +151,13 @@ function teamShell(ctx, active, body) {
 }
 
 /** One day as a card: date badge, what and when, my reply and, while open, the reply buttons. */
-function dayCard(d, { teamId, reply, calledUp, now, playerId, frozen, withButtons = true, team = null }) {
+/** Our crest «vs» the rival's, before a match's title (CalendarScreen: our crest, «vs», theirs, then the name). */
+function vsCrests(d, us, size = 22) {
+  if (d.kind === 'training' || !us) return '';
+  return `<span class="vs-crests">${shield(us, size)}<small>vs</small>${rivalShield(d.rivalName, d.rivalCrestPath, size)}</span>`;
+}
+
+function dayCard(d, { teamId, reply, calledUp, now, playerId, frozen, withButtons = true, team = null, us = null }) {
   const st = R.replyState(d, { now, playerId, calledUp, frozen });
   const sub = [d.kind === 'training' ? '' : kindLabel(d.kind), d.kind !== 'training' && d.startsAt ? shortTime(d.startsAt) : '', d.homeAway === 'away' ? t('calendar_away') : '']
     .filter(Boolean).join(' · ');
@@ -161,7 +168,7 @@ function dayCard(d, { teamId, reply, calledUp, now, playerId, frozen, withButton
       ${dateBadge(d.date)}
       <span class="info">
         ${team ? `<small class="team-line"><i style="background:${attr(team.colour)}"></i>${esc(team.name)}</small>` : ''}
-        <b>${esc(dayTitle(d))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}
+        <span class="title-row">${vsCrests(d, team ?? us)}<b>${esc(dayTitle(d))}</b></span>${sub ? `<small>${esc(sub)}</small>` : ''}
       </span>
       <span class="state">${statusTag(d) || (st.show ? replyPill(reply) : '')}</span>
       ${ICON.chevron}
@@ -409,7 +416,7 @@ const PAGES = {
     if (token !== S.token) return null;
     const voting = V.pending(votes, V.asksFor(asks, ctx.team.id));
     const now = nowIn(ctx.team), today = now.slice(0, 10);
-    const base = { teamId: ctx.team.id, now, playerId: ctx.playerId, frozen: ctx.frozen };
+    const base = { teamId: ctx.team.id, now, playerId: ctx.playerId, frozen: ctx.frozen, us: ctx.team };
     const card = (d) => dayCard(d, { ...base, reply: data.replies[d.id], calledUp: data.calledUp.has(d.id) });
     const opts = { replies: data.replies, calledUp: data.calledUp, today, now, reminderWeekday: ctx.team.reminderWeekday };
     const todo = ctx.playerId && !ctx.frozen ? R.toAnswer(data.days, opts) : [];
@@ -422,6 +429,7 @@ const PAGES = {
     const owed = account?.totalOwed > 0 ? `<a class="owed" href="#/t/${attr(ctx.team.id)}/money"><span>${esc(t('home_owed_title', formatMoney(account.totalOwed, ctx.team.currency, lang())))}</span><b>${esc(t('home_owed_open'))}</b></a>` : '';
     const nextCard = next ? `<a class="match" href="#/t/${attr(ctx.team.id)}/day/${attr(next.id)}">
         <span class="tag">${esc(kindLabel(next.kind))}${next.matchday ? ` · ${esc(t('match_matchday', next.matchday))}` : ''}</span>
+        ${vsCrests(next, ctx.team, 44)}
         <span class="h">${esc(versus(next, ctx.team))}</span>
         <span class="when">${esc(longDate(next.date))}${next.startsAt ? ` · ${esc(timeLine(next))}` : ''}</span>
         ${ctx.playerId && next.callupConfirmed ? `<span class="called">${esc(data.calledUp.has(next.id) ? t('home_called_up') : t('home_not_called_up'))}</span>` : ''}
@@ -468,7 +476,7 @@ const PAGES = {
       const m = formatDate(d.date, lang(), { weekday: false, month: 'long', year: true }).replace(/^\d+\s*(de\s)?/, '');
       if (m !== month) { html += `<h2 class="label day-head">${esc(m)}</h2>`; month = m; }
       html += `<div class="${d.id === next ? 'is-next' : ''}${d.date < today ? ' past' : ''}">${d.id === next ? `<span class="next-flag">${esc(t('calendar_next'))}</span>` : ''}
-        ${dayCard(d, { teamId: ctx.team.id, reply: data.replies[d.id], calledUp: data.calledUp.has(d.id), now, playerId: ctx.playerId, frozen: ctx.frozen, withButtons: false })}</div>`;
+        ${dayCard(d, { teamId: ctx.team.id, reply: data.replies[d.id], calledUp: data.calledUp.has(d.id), now, playerId: ctx.playerId, frozen: ctx.frozen, withButtons: false, us: ctx.team })}</div>`;
     }
     return teamShell(ctx, 'calendar', html || empty(t('calendar_empty')));
   },
@@ -495,6 +503,7 @@ const PAGES = {
       <button type="button" class="back-link" data-act="back" data-team="${attr(ctx.team.id)}">${ICON.back}<span>${esc(t('web_back'))}</span></button>
       <section class="match static">
         <span class="tag">${esc(kindLabel(d.kind))}${d.matchday ? ` · ${esc(t('match_matchday', d.matchday))}` : ''}</span>
+        ${vsCrests(d, ctx.team, 44)}
         <h2 class="h">${esc(versus(d, ctx.team))}</h2>
         <span class="when">${esc(longDate(d.date))}${d.startsAt ? ` · ${esc(timeLine(d))}` : ''}</span>
         ${statusTag(d) ? `<span>${statusTag(d)}${d.statusReason ? ` <small>${esc(d.statusReason)}</small>` : ''}</span>` : ''}
@@ -555,7 +564,7 @@ const PAGES = {
     if (token !== S.token) return null;
     const table = rows.length ? `<div class="table-wrap"><table class="table"><thead><tr><th scope="col">#</th><th scope="col" class="team-col"></th>
         ${['table_played', 'table_won', 'table_drawn', 'table_lost', 'table_goal_diff', 'table_points'].map((k) => `<th scope="col">${esc(t(k))}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((r) => `<tr class="${r.us ? 'us' : ''}"><td>${r.pos}</td><th scope="row" class="team-col">${esc(r.us ? ctx.team.name : r.name)}</th>
+      <tbody>${rows.map((r) => `<tr class="${r.us ? 'us' : ''}"><td>${r.pos}</td><th scope="row" class="team-col"><span class="team-cell">${r.us ? shield({ ...ctx.team, crestPath: r.crestPath ?? ctx.team.crestPath }, 22) : rivalShield(r.name, r.crestPath, 22)}<span>${esc(r.us ? ctx.team.name : r.name)}</span></span></th>
         <td>${r.played}</td><td>${r.won}</td><td>${r.drawn}</td><td>${r.lost}</td><td>${r.gd > 0 ? '+' : ''}${r.gd}</td><td><b>${r.points}</b></td></tr>`).join('')}</tbody></table></div>
       <p class="note">${esc(t('table_hint'))}</p>` : empty(t('table_empty'));
     return teamShell(ctx, 'team', seg + table);
@@ -1249,6 +1258,7 @@ async function start() {
   }
   S.backend = await createBackend(location);
   if (!S.backend) return render();
+  installCrests(root, S.backend);
   S.backend.onAuth((u) => {
     const changed = (u?.id ?? null) !== (S.user?.id ?? null);
     S.user = u;
