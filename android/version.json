@@ -1,7 +1,7 @@
 {
-  "versionCode": 22,
-  "versionName": "0.0.21",
+  "versionCode": 23,
+  "versionName": "0.0.22",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Revisión: convocatoria con los que van primero, textos sin cortar, mes en próximos días."
+  "notes": "Nombre y apodo entre comillas en Miembros y la ficha."
 }
