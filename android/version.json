@@ -1,7 +1,7 @@
 {
-  "versionCode": 25,
-  "versionName": "0.0.24",
+  "versionCode": 26,
+  "versionName": "0.0.25",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Directo sin cobertura: el gol sale al momento y se envía solo al volver la red."
+  "notes": "El atajo Directo abre el partido que falta por jugar."
 }
