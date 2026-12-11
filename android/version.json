@@ -1,7 +1,7 @@
 {
-  "versionCode": 26,
-  "versionName": "0.0.25",
+  "versionCode": 27,
+  "versionName": "0.0.26",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "El atajo Directo abre el partido que falta por jugar."
+  "notes": "Pachangas: crea partidos abiertos, compártelos por WhatsApp y organiza equipos con peto y sin peto."
 }

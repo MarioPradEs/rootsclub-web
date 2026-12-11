@@ -8,6 +8,7 @@ import { addDays, zoned } from './logic/time.js';
 import * as ref from './logic/referee.js';
 import * as votesLogic from './logic/votes.js';
 import * as cards from './logic/cards.js';
+import { openMatch, normalisePachanga } from './logic/pachanga.js';
 
 const ZONE = 'Europe/Madrid';
 
@@ -213,6 +214,8 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     },
     async deleteAccount() { user = null; emit(); return later(null); },
 
+    ...demoPachangas({ now, offline, me: ME }),
+
     // ---- Refereeing ----
     async refereeLeagues() { return later(empty ? [] : referee.leagues()); },
     async refereeFixtures() { return later(empty ? [] : referee.fixtures()); },
@@ -283,6 +286,86 @@ function demoCards({ today, days }) {
 
 /** A refusal shaped like data-supabase's BackendError (the message the RPC would raise). */
 const refuse = (detail, kind = 'unknown') => Object.assign(new Error(kind), { kind, detail });
+
+/**
+ * Demo pachangas (open friendlies, 0060), one per state of the web page: ?demo=1&pachanga=<code>.
+ * 7ACFD59B to ask · PEND2026 pending · DENT2026 in (peto) · RESV2026 reserve n.º 2 · NOPE2026 declined ·
+ * ORGA2026 mine · JUGA2026 played with goals · BORR2026 cancelled. Same visibility and refusals as open_match_json.
+ */
+function demoPachangas({ now, offline, me }) {
+  const at = (days, hh, mm) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(hh, mm, 0, 0); return d.toISOString(); };
+  const names = ['Álex Ruiz', 'Dani Gómez', 'Hugo Martín', 'Iván Sanz', 'Jorge León', 'Luis Mora', 'Pablo Gil', 'Raúl Vega', 'Sergio Cano', 'Toni Ríos', 'Víctor Paz', 'Adrián Sol'];
+  let seq = 0;
+  const row = (name, status, side = null, o = {}) => ({ id: `op${++seq}`, name, status, side, guest: false, user: null, ...o });
+  const full = (mine, extra = []) => [
+    ...names.slice(0, 5).map((n) => row(n, 'in', 'peto')), ...names.slice(5, 10).map((n) => row(n, 'in', 'sin')),
+    ...(mine ? [mine] : []), ...extra,
+  ];
+  const match = (code, o) => ({
+    id: `om-${code}`, code, title: 'Pachanga de los jueves', starts_at: at(3, 20, 30), place: 'Polideportivo Sur, pista 2', spots: 14,
+    price_note: '4 € por cabeza', notes: 'Traed camiseta clara y otra oscura.', status: 'open', organizer: 'u-org', organizer_name: 'Marta Ibáñez', rows: [], goals: [], ...o,
+  });
+  const mineRow = (status, side = null) => row(me.name, status, side, { user: me.id });
+  const matches = [
+    match('7ACFD59B', { title: '', rows: full(null, [row('Invitado de Toni', 'in', null, { guest: true })]) }),
+    match('PEND2026', { rows: full(mineRow('pending')) }),
+    match('DENT2026', { rows: full(mineRow('in', 'peto'), [row(names[10], 'in'), row(names[11], 'reserve'), row('Nico Prieto', 'reserve')]) }),
+    match('RESV2026', { rows: full(null, [row(names[10], 'in', 'sin'), row(names[11], 'in', 'peto'), row('Nico Prieto', 'in', 'peto'), row('Carlos Díaz', 'in', 'sin'),
+      row('Rubén Gil', 'reserve'), mineRow('reserve'), row('Óscar Mena', 'reserve')]) }),
+    match('NOPE2026', { rows: full(mineRow('declined')) }),
+    match('ORGA2026', { organizer: me.id, organizer_name: me.name, rows: full(null, [row('Nico Prieto', 'pending')]) }),
+    match('JUGA2026', { starts_at: at(-2, 20, 30), status: 'played', rows: full(mineRow('in', 'sin')) }),
+    match('BORR2026', { status: 'cancelled' }),
+  ];
+  const played = matches.find((m) => m.code === 'JUGA2026');
+  const r = (i) => played.rows[i].id;
+  played.goals = [[r(0), r(1)], [r(5), null], [r(10), r(6)], [r(2), null], [r(7), r(10)]].map(([scorer, assist], i) => ({ id: `og${i}`, scorer, assist }));
+
+  const json = (m) => {
+    const mine = m.rows.find((x) => x.user === me.id);
+    const org = m.organizer === me.id;
+    const sees = org || ['in', 'reserve'].includes(mine?.status);
+    const order = { in: 0, reserve: 1, pending: 2 };
+    return openMatch({
+      id: m.id, code: m.code, title: m.title, starts_at: m.starts_at, place: m.place, spots: m.spots, price_note: m.price_note, notes: m.notes,
+      status: m.status, organizer_name: m.organizer_name, is_organizer: org,
+      taken: m.rows.filter((x) => x.status === 'in').length, reserves: m.rows.filter((x) => x.status === 'reserve').length,
+      my_row: mine?.id ?? null, my_status: mine?.status ?? null, my_side: mine?.side ?? null,
+      players: sees ? m.rows.filter((x) => org || ['in', 'reserve'].includes(x.status))
+        .map((x, i) => ({ ...x, i })).sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || a.i - b.i)
+        .map((x) => ({ id: x.id, name: x.name, status: x.status, side: x.side, guest: x.guest, me: x.user === me.id })) : [],
+      goals: sees ? m.goals.map((g) => ({ ...g, side: m.rows.find((x) => x.id === g.scorer)?.side ?? null, at: m.starts_at })) : [],
+    });
+  };
+  const find = (code) => matches.find((m) => m.code === normalisePachanga(code));
+  const later = (v) => new Promise((ok) => setTimeout(() => ok(v), 60));
+  return {
+    async openMatchByCode(code) { const m = find(code); return later(m && m.status !== 'cancelled' ? json(m) : null); },
+    async requestOpenMatch(code) {
+      if (offline) throw refuse('TypeError: Failed to fetch', 'network');
+      const m = find(code);
+      if (!m || m.status === 'cancelled') throw refuse('open_match_not_found', 'open_match_not_found');
+      if (m.status !== 'open') throw refuse('open_match_closed', 'open_match_closed');
+      if (m.organizer === me.id) throw refuse('open_match_is_organizer', 'open_match_is_organizer');
+      const mine = m.rows.find((x) => x.user === me.id);
+      if (!mine) m.rows.push(mineRow('pending'));
+      else if (mine.status === 'out') Object.assign(mine, { status: 'pending', side: null });
+      return later(json(m));
+    },
+    async leaveOpenMatch(matchId) {
+      if (offline) throw refuse('TypeError: Failed to fetch', 'network');
+      const m = matches.find((x) => x.id === matchId);
+      const mine = m?.rows.find((x) => x.user === me.id);
+      if (!mine) throw refuse('not allowed', 'not_allowed');
+      if (m.status !== 'open') throw refuse('open_match_closed', 'open_match_closed');
+      const was = { ...mine };
+      Object.assign(mine, { status: 'out', side: null });
+      // An accepted player is replaced by the first reserve, on his side (open_match_promote).
+      if (was.status === 'in') { const next = m.rows.find((x) => x.status === 'reserve'); if (next) Object.assign(next, { status: 'in', side: was.side }); }
+      return later(json(m));
+    },
+  };
+}
 
 /**
  * The demo referee (the signed-in person): two leagues, a fútbol 7 one (2 × 25′) and a fútbol sala one (2 × 20′,

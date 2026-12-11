@@ -491,3 +491,27 @@ button.vote-opt:disabled { cursor: default; opacity: .7; }
 .my-cards-team + .my-cards-team { border-top: 1px solid var(--line); padding-top: 8px; }
 .my-cards-team > b { display: block; margin-bottom: 2px; }
 .opt > .tag.no, .g-row > .tag.no { flex: none; }
+
+/* «Pachangas» (open friendlies from a WhatsApp link): texts wrap, buttons grow in height instead of cutting. */
+.pach .btn { min-height: 48px; height: auto; padding: 10px 16px; line-height: 1.15; white-space: normal; }
+.pach-head .h { font-size: 28px; }
+.pach-line { margin: 0; display: flex; align-items: flex-start; gap: 8px; }
+.pach-line .ico { flex: none; width: 18px; height: 18px; margin-top: 2px; color: var(--muted); }
+.pach-notes { margin: 4px 0 0; color: var(--muted); }
+.link.inline { display: inline; min-height: 0; padding: 0; }
+.pach-say { margin: 0; font-weight: 700; font-size: 16px; }
+.pach-say.big { font: 800 24px/1.1 var(--head); text-transform: uppercase; }
+.pach-status.ok { border-left: 4px solid var(--ok); }
+.pach-side { margin: 0; display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.pach-dot { flex: none; display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); background: transparent; }
+.pach-dot.peto { background: #F5C400; border-color: #C9A100; }
+.pach-list { margin: 0; padding: 0 0 0 4px; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.pach-list.numbered { list-style: decimal; padding-left: 26px; }
+.pach-list li { display: flex; align-items: center; gap: 8px; }
+.pach-list.numbered li { display: list-item; }
+.pach-list li.me { font-weight: 700; }
+.pach-list small { color: var(--muted); }
+.pach-score { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+.pach-team { display: flex; align-items: center; gap: 6px; font-weight: 700; min-width: 0; }
+.pach-team:last-child { justify-content: flex-end; text-align: right; }
+.pach-goals { font: 800 34px/1 var(--head); white-space: nowrap; font-variant-numeric: tabular-nums; }

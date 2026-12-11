@@ -15,6 +15,8 @@ import { where, mapsUrl, squadByLine, sumNumbers } from './logic/mapping.js';
 import { versionFile, parseAndroidVersion, isIosAgent } from './logic/android.js';
 import * as J from './logic/join.js';
 import * as JUI from './join-ui.js';
+import * as P from './logic/pachanga.js';
+import * as PUI from './pachanga-ui.js';
 import { installCrests } from './crests.js';
 import { WEB_VERSION, updateDue, bannerState, shouldReload } from './logic/version.js';
 import {
@@ -37,6 +39,8 @@ const S = {
   /** «Hay una versión nueva»: the waiting service worker, «Luego» pressed, «Actualizar» pressed. */
   update: { waiting: null, dismissed: false, asked: false, reloaded: false, lastCheck: 0 },
   del: { typed: '', busy: false, error: '' },
+  /** The open pachanga page: its code, the match as last read (null = gone), a write in flight, a fresh write's answer. */
+  pach: { code: null, match: null, busy: false, fresh: false },
 };
 
 const store = {
@@ -44,7 +48,12 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 /** A join link's code, kept in this tab across the Google sign-in. */
-const pending = J.pendingCode((() => { try { return window.sessionStorage; } catch { return null; } })());
+const session = (() => { try { return window.sessionStorage; } catch { return null; } })();
+const pending = J.pendingCode(session);
+/** A pachanga link's code (?pachanga=…), kept in this tab across the Google sign-in like a join code. */
+const pendingPach = P.pendingPachanga(session);
+/** While my request is pending the page is read again this often (the organizer may accept me meanwhile). */
+const PACH_POLL_MS = 20_000;
 
 // ---------- Theme ----------
 
@@ -102,6 +111,12 @@ async function render() {
     if (token !== S.token) return;
   }
   if (!S.age) { setClub(ROOTS_RED); return show(token, ageGate(), 'age'); }
+  const pachCode = pendingPach.load();
+  if (pachCode) {
+    // Signed in with a pachanga link waiting: its page (the redirect of the sign-in drops the address' hash).
+    pendingPach.clear();
+    if (location.hash !== `#/pachanga/${pachCode}`) { location.hash = `#/pachanga/${pachCode}`; return; }
+  }
   const linkCode = pending.load();
   if (linkCode) {
     // Signed in with a join link waiting: «Tengo un código» looks it up (the code stays typed if anything fails).
@@ -196,6 +211,7 @@ function welcome() {
       <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
       <span>${esc(t('welcome_google'))}</span></button>
     <p class="note">${esc(t('welcome_google_note'))}</p>
+    ${pendingPach.load() ? PUI.waitingCard(pendingPach.load(), navigator.userAgent) : ''}
     ${pending.load() ? JUI.waitingCard(pending.load(), { ua: navigator.userAgent, apkUrl: S.android?.url }) : ''}
     ${androidBlock(true)}
     <div class="lang-switch">${langButtons()}</div>
@@ -316,6 +332,25 @@ const PAGES = {
         <div id="code-status" aria-live="polite">${status}</div>
         <p class="note">${esc(t('web_more_in_android'))}</p>
       </main>`;
+  },
+
+  /** #/pachanga/<CODE>: an open friendly from its WhatsApp link (0060). */
+  async pachanga(route, token) {
+    setClub(ROOTS_RED);
+    const code = P.normalisePachanga(route.sub);
+    if (!code) return PUI.pachangaPage({ code: '', match: null });
+    const p = S.pach;
+    if (p.code !== code) S.pach = { code, match: null, busy: false, fresh: false };
+    if (S.pach.fresh) S.pach.fresh = false;
+    else {
+      const m = await S.backend.openMatchByCode(code);
+      if (token !== S.token) return null;
+      S.pach.match = m;
+    }
+    if (S.pach.match?.myStatus === 'pending') {
+      S.pollTimer = setTimeout(() => { if (document.visibilityState === 'visible' && parseRoute().name === 'pachanga' && !S.pach.busy) render(); }, PACH_POLL_MS);
+    }
+    return PUI.pachangaPage({ code, match: S.pach.match, busy: S.pach.busy, ua: navigator.userAgent });
   },
 
   async agenda(route, token) {
@@ -1024,6 +1059,32 @@ async function lookup(code, refocus = false) {
   if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
 }
 
+/** «Solicitar plaza», «Retirar solicitud», «Ya no puedo ir»: the RPC's answer is shown at once; a refusal reads the match again. */
+async function onPachanga(act) {
+  const p = S.pach;
+  const m = p.match;
+  if (!m || p.busy) return;
+  if (act === 'pach-leave' && m.myStatus === 'in' && !confirm(t('web_pach_cant_go_confirm'))) return;
+  if (act === 'pach-leave' && m.myStatus === 'reserve' && !confirm(t('web_pach_reserve_confirm'))) return;
+  p.busy = true; p.fresh = true; // the busy state paints what is shown, without reading it again
+  render();
+  try {
+    const next = act === 'pach-ask' ? await S.backend.requestOpenMatch(p.code) : await S.backend.leaveOpenMatch(m.id);
+    if (S.pach !== p) return;
+    p.match = next; p.fresh = true;
+    if (act === 'pach-leave') toast(t('web_pach_left'), 'ok');
+  } catch (e) {
+    if (S.pach !== p) return;
+    toast(pachangaErrorText(e), 'error');
+  }
+  p.busy = false;
+  if (parseRoute().name === 'pachanga') render();
+}
+
+function pachangaErrorText(e) {
+  return { open_match_not_found: t('web_pach_gone'), open_match_closed: t('web_pach_closed'), open_match_is_organizer: t('web_pach_organizer_note') }[e?.kind] ?? errorText(e);
+}
+
 /** After a code was redeemed: the lobby (or the space it opened) says what happened. */
 function joined(found, result) {
   const o = J.outcome(found, result);
@@ -1120,6 +1181,7 @@ root.addEventListener('click', async (e) => {
   if (act === 'install-ok') { store.set('install_hint', 'done'); return render(); }
   if (act === 'notice-close') { S.notice = null; return render(); }
   if (act === 'redeem') return onRedeem();
+  if (act === 'pach-ask' || act === 'pach-leave') return onPachanga(act);
   if (act === 'age-under') { S.underAge = true; return render(); }
   if (act === 'age-back') { S.underAge = false; return render(); }
   if (act === 'age-continue') {
@@ -1256,6 +1318,12 @@ async function start() {
   if (invite) {
     pending.save(invite);
     history.replaceState(null, '', location.pathname + J.withoutInvite(location.search) + location.hash);
+  }
+  // A pachanga link (?pachanga=7ACFD59B): the same, its page opens once signed in.
+  const pach = P.pachangaFromSearch(location.search);
+  if (pach) {
+    pendingPach.save(pach);
+    history.replaceState(null, '', location.pathname + P.withoutPachanga(location.search) + location.hash);
   }
   S.backend = await createBackend(location);
   if (!S.backend) return render();

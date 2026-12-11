@@ -10,6 +10,7 @@ import * as ref from './logic/referee.js';
 import * as votesLogic from './logic/votes.js';
 import * as cards from './logic/cards.js';
 import { BUCKET, SIGN_CHUNK } from './logic/crests.js';
+import { openMatch, pachangaRefusal } from './logic/pachanga.js';
 
 export const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
 
@@ -36,6 +37,13 @@ export function redeemError(e) {
   for (const k of ['handover_used', 'handover_expired', 'handover_revoked']) if (text.includes(k)) return new BackendError(k, e);
   if (e?.code === 'P0002' || /invalid .*code/.test(text)) return new BackendError('unknown_code', e);
   return e;
+}
+
+/** A refused pachanga call: open_match_not_found / _closed / _is_organizer from the RPC's message, else as classify. */
+export function pachangaError(e) {
+  if (e?.kind === 'network' || e?.kind === 'not_signed_in') return e;
+  const k = pachangaRefusal(e?.detail);
+  return k ? new BackendError(k, e) : e;
 }
 
 export function classify(error) {
@@ -440,6 +448,21 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
     /** Puede / No puede + note (≤ 140), changed while open (refusal: «poll_closed»). */
     async answerPoll(pollId, leagueTeamId, canPlay, note) {
       await q(sb.rpc('answer_league_poll', { p_poll: pollId, p_league_team: leagueTeamId, p_can_play: canPlay, p_note: note ?? '' }));
+    },
+
+    // ---- Pachangas (0060): open friendlies opened from a WhatsApp link; every rule is in the RPCs ----
+
+    /** The match of a link, as its viewer sees it; null = not found or cancelled. */
+    async openMatchByCode(code) {
+      try { return openMatch(await q(sb.rpc('open_match_by_code', { p_code: code }))); } catch (e) { throw pachangaError(e); }
+    },
+    /** «Solicitar plaza»: a pending request; returns the match again. */
+    async requestOpenMatch(code) {
+      try { return openMatch(await q(sb.rpc('request_open_match', { p_code: code }))); } catch (e) { throw pachangaError(e); }
+    },
+    /** «Retirar solicitud» / «Ya no puedo ir»: out (an accepted player is replaced by the first reserve). */
+    async leaveOpenMatch(matchId) {
+      try { return openMatch(await q(sb.rpc('leave_open_match', { p_match: matchId }))); } catch (e) { throw pachangaError(e); }
     },
 
     // ---- Account ----
