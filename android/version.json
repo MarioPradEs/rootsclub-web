@@ -1,7 +1,7 @@
 {
-  "versionCode": 28,
-  "versionName": "0.0.27",
+  "versionCode": 29,
+  "versionName": "0.0.28",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Las pachangas las crean los organizadores de liga."
+  "notes": "Pachangas: se cierran solas al terminar y puedes repetirlas otro día."
 }
