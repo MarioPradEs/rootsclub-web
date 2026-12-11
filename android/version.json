@@ -1,7 +1,7 @@
 {
-  "versionCode": 27,
-  "versionName": "0.0.26",
+  "versionCode": 28,
+  "versionName": "0.0.27",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Pachangas: crea partidos abiertos, compártelos por WhatsApp y organiza equipos con peto y sin peto."
+  "notes": "Las pachangas las crean los organizadores de liga."
 }
