@@ -1,7 +1,7 @@
 {
-  "versionCode": 24,
-  "versionName": "0.0.23",
+  "versionCode": 25,
+  "versionName": "0.0.24",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "La app se usa solo en vertical."
+  "notes": "Directo sin cobertura: el gol sale al momento y se envía solo al volver la red."
 }
