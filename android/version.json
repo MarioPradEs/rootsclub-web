@@ -1,7 +1,7 @@
 {
-  "versionCode": 29,
-  "versionName": "0.0.28",
+  "versionCode": 30,
+  "versionName": "0.0.29",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Pachangas: se cierran solas al terminar y puedes repetirlas otro día."
+  "notes": "Pachangas: las cierra el organizador; las que faltan por cerrar se marcan."
 }
