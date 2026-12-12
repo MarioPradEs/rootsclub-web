@@ -1,7 +1,7 @@
 {
-  "versionCode": 32,
-  "versionName": "0.0.31",
+  "versionCode": 33,
+  "versionName": "0.0.32",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Arreglos en ligas: los botones − / + ya no se saltan pulsaciones y el título de inscritos se ve entero."
+  "notes": "Ligas más cómodas: invitados junto a la convocatoria, aviso de cuántos invitados caben y explicaciones cuando algo no se puede tocar."
 }
