@@ -1,7 +1,7 @@
 {
-  "versionCode": 31,
-  "versionName": "0.0.30",
+  "versionCode": 32,
+  "versionName": "0.0.31",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Ligas: límite de inscritos por equipo, 5 invitados preparados y en cada partido invitados hasta completar 9 (los porteros no cuentan)."
+  "notes": "Arreglos en ligas: los botones − / + ya no se saltan pulsaciones y el título de inscritos se ve entero."
 }
