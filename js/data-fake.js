@@ -9,6 +9,7 @@ import * as ref from './logic/referee.js';
 import * as votesLogic from './logic/votes.js';
 import * as cards from './logic/cards.js';
 import { openMatch, normalisePachanga } from './logic/pachanga.js';
+import { demoManage } from './data-fake-manage.js';
 
 const ZONE = 'Europe/Madrid';
 
@@ -16,7 +17,7 @@ const ZONE = 'Europe/Madrid';
  * Builds the demo world around [now]; options: signedOut, ageCheck, empty, admins, offline (every write fails as with no
  * connection) and clock (what «now» is for the report's writes; the device's by default).
  */
-export function createFakeAdapter({ now = new Date(), signedOut = false, ageCheck = false, empty = false, offline = false, admins = null, clock = () => Date.now() } = {}) {
+export function createFakeAdapter({ now = new Date(), signedOut = false, ageCheck = false, empty = false, offline = false, admins = null, clock = () => Date.now(), role = null } = {}) {
   const today = zoned(now, ZONE).date;
   const d = (n) => addDays(today, n);
   const ME = { id: 'u-me', name: 'Sam Carter', email: 'demo@example.com' };
@@ -71,12 +72,6 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     ['UD Norte', 'r1', 9, 6, 2, 1, 18, 8], [null, null, 9, 6, 1, 2, 20, 10], ['Atlético Valle', 'r2', 9, 4, 3, 2, 14, 11],
     ['Peña Oeste', 'r4', 9, 3, 2, 4, 10, 13], ['CD Ribera', 'r5', 9, 2, 2, 5, 9, 16], ['Real Sierra', 'r6', 9, 1, 2, 6, 6, 19],
   ].map(([name, rival, played, won, drawn, lost, gf, ga]) => ({ team_id: 't1', season_id: 's1', rival_id: rival, name: name ?? 'CD Roots', played, won, drawn, lost, goals_for: gf, goals_against: ga }));
-  const account = [
-    { team_id: 't1', season_id: 's1', player_id: 'p1', kind: 'charge', id: 'a1', date: d(-20), due_on: d(10), concept: 'Cuota de diciembre', amount: 25, paid_amount: 0, paid: false, paid_on: null },
-    { team_id: 't1', season_id: 's1', player_id: 'p1', kind: 'fine', id: 'a2', date: d(-6), due_on: null, concept: 'Tarjeta amarilla', amount: 3, paid_amount: 0, paid: false, paid_on: null },
-    { team_id: 't1', season_id: 's1', player_id: 'p1', kind: 'charge', id: 'a3', date: d(-40), due_on: d(-30), concept: 'Equipación', amount: 40, paid_amount: 20, paid: false, paid_on: null },
-    { team_id: 't1', season_id: 's1', player_id: 'p1', kind: 'charge', id: 'a4', date: d(-50), due_on: d(-40), concept: 'Cuota de noviembre', amount: 25, paid_amount: 25, paid: true, paid_on: d(-38) },
-  ];
   const stats = [
     { team_id: 't1', season_id: 's1', scope: 'league', player_id: 'p1', called_up: 8, goals: 3, assists: 5 },
     { team_id: 't1', season_id: 's1', scope: 'other', player_id: 'p1', called_up: 2, goals: 1, assists: 0 },
@@ -98,6 +93,8 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
   const kitsOf = (teamId) => new Map(kits.filter((k) => k.team_id === teamId).map((k) => [k.id, k.name]));
   const teamOf = (id) => { const r = teams.find((x) => x.id === id); return r ? map.team(r, seasons.find((s) => s.team_id === id && s.is_active)?.name ?? '') : null; };
   const emit = () => listeners.forEach((cb) => cb(user));
+  // «Gestión» (members, roster, invite, days, call-ups, attendance): data-fake-manage.js; ?role=… tries another role in CD Roots.
+  const manage = demoManage({ teams, me: ME.id, role, days, callups, players, rivals, kits, offline, d, later, dayRow: day, getReplies: () => replies, setReplies: (v) => { replies = v; } });
 
   return {
     demo: true,
@@ -194,7 +191,8 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     },
     async players(ctx) { return later(players.filter((p) => p.team_id === ctx.team.id).map(map.player)); },
     async standings(ctx) { return later(map.standings(standings.filter((s) => s.team_id === ctx.team.id), ctx.seasonId)); },
-    async myAccount(ctx) { return later(myAccount(account.filter((a) => a.team_id === ctx.team.id), ctx.playerId, ctx.seasonId, ctx.team.id === 't1' ? 5 : 0)); },
+    // «Mis pagos» reads the same money rows the managers see in «Gestión» (data-fake-money.js).
+    async myAccount(ctx) { return later(myAccount(manage.accountRows(ctx.team.id), ctx.playerId, ctx.seasonId, ctx.playerId ? manage.creditOf(ctx.playerId) : 0)); },
 
     async agenda(userId) {
       const mine = members.filter((m) => m.user_id === userId && m.status === 'active');
@@ -238,6 +236,12 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     },
     async fixtureSanctioned(fixtureId) { return later(empty ? [] : cardRows.fixture(fixtureId).map(cards.fixtureSanction)); },
 
+    // ----- Public league page (?liga=) -----
+    async publicLeague(code) {
+      if (offline) throw Object.assign(new Error('network'), { kind: 'network' });
+      return later(demoPublicLeague(code, { now }));
+    },
+
     // ---- Votaciones (0057) ----
     async votes(ctx) { return later(empty ? [] : polls.votesFor(ctx.team.id).map((r) => votesLogic.vote(r, ctx.team.timezone))); },
     async castVote(voteId, choice) { polls.write(); polls.cast(voteId, choice); return later(null); },
@@ -245,6 +249,8 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     async leagueAsks(ctx) { return later(empty ? [] : polls.asks().filter((r) => r.team_id === ctx.team.id).map((r) => votesLogic.ask(r, ctx.team.timezone))); },
     async castLeagueVote(voteId, leagueTeamId, choice) { polls.write(); polls.castLeague(voteId, leagueTeamId, choice); return later(null); },
     async answerPoll(pollId, leagueTeamId, canPlay, note) { polls.write(); polls.answer(pollId, leagueTeamId, canPlay, note); return later(null); },
+
+    ...manage,
   };
 }
 
@@ -683,4 +689,78 @@ function perStep(step, setup) {
   const p = step.phase === 'ready' ? 1 : step.phase === 'final' ? n : step.period;
   const ok = p >= 1 && p <= n && !(step.phase === 'first_half' && p > half) && !(step.phase === 'second_half' && p <= half) && !(step.phase === 'half_time' && p >= n);
   return ok ? { phase: step.phase, period: p } : null;
+}
+
+/**
+ * The public league page's demo (`?demo=1&liga=DEMO`): the raw jsonb `public_league` returns. A 7-a-side spring cup:
+ * two groups of four (all played), semifinals today (one won on penalties, the other live in the 2nd half), the
+ * third-place match tomorrow and the final next week with a side still to be decided; scorers with one hidden player
+ * («#9») and two suspensions. Any other code = null (the «not available» screen).
+ */
+export function demoPublicLeague(code, { now = new Date() } = {}) {
+  if (String(code ?? '').toUpperCase() !== 'DEMO') return null;
+  const today = zoned(now, ZONE).date;
+  const d = (n) => addDays(today, n);
+  const team = (id, name, colour, colour2) => ({ id, name, colour, colour2 });
+  const teams = [
+    team('a1', 'CD Roots', '#C62828', '#FFFFFF'), team('a2', 'UD Norte', '#1565C0', '#FFFFFF'),
+    team('a3', 'Atlético Valle', '#2E7D32', '#FFFFFF'), team('a4', 'Peña Sur', '#F5C400', '#111317'),
+    team('b1', 'CD Ribera', '#6A1B9A', '#FFFFFF'), team('b2', 'Racing Este', '#EF6C00', '#111317'),
+    team('b3', 'Club Deportivo Los Almendros de San Martín', '#00838F', '#FFFFFF'), team('b4', 'Sporting Oeste', '#37474F', '#FFC107'),
+  ];
+  const phases = [
+    { id: 'ph1', name: 'Fase de grupos', kind: 'groups', ordinal: 1, groups: [{ id: 'gA', name: 'Grupo A', ordinal: 1 }, { id: 'gB', name: 'Grupo B', ordinal: 2 }] },
+    { id: 'ph2', name: 'Eliminatorias', kind: 'knockout', ordinal: 2, groups: [] },
+  ];
+  const ground = { ground: 'Campo Municipal Roots', ground_address: 'Calle del Deporte 12, Madrid', ground_url: 'https://maps.app.goo.gl/demo' };
+  const fx = (o) => ({ phase_id: 'ph1', group_id: null, round: null, leg: null, matchday: null, date: null, kick_off: null, ground: '', ground_address: '', ground_url: null,
+    home_goals: null, away_goals: null, pen_home: null, pen_away: null, live: null, ...o });
+  // Group results: [matchday, home, away, home goals, away goals].
+  const results = {
+    gA: [[1, 'a1', 'a2', 3, 1], [1, 'a3', 'a4', 0, 0], [2, 'a3', 'a1', 1, 2], [2, 'a2', 'a4', 2, 2], [3, 'a1', 'a4', 4, 0], [3, 'a2', 'a3', 1, 0]],
+    gB: [[1, 'b1', 'b2', 1, 1], [1, 'b3', 'b4', 2, 0], [2, 'b3', 'b1', 0, 1], [2, 'b2', 'b4', 3, 1], [3, 'b1', 'b4', 2, 2], [3, 'b2', 'b3', 0, 2]],
+  };
+  const fixtures = [];
+  for (const [g, rows] of Object.entries(results)) {
+    rows.forEach(([md, home, away, hg, ag], i) => fixtures.push(fx({
+      id: `${g}-${i}`, group_id: g, matchday: md, round: md, date: d(-7 * (4 - md)), kick_off: g === 'gA' ? '10:00:00' : '11:30:00',
+      home, away, home_goals: hg, away_goals: ag, ...(home === 'a1' ? ground : { ground: `Campo de ${teams.find((t) => t.id === home).name}` }),
+    })));
+  }
+  const startedAt = new Date(now.getTime() - 12 * 60_000 - 20_000).toISOString();
+  fixtures.push(
+    fx({ id: 'sf1', phase_id: 'ph2', round: 1, date: today, kick_off: '10:00:00', home: 'a1', away: 'b1', home_goals: 2, away_goals: 2, pen_home: 4, pen_away: 3, ...ground }),
+    fx({ id: 'sf2', phase_id: 'ph2', round: 1, date: today, kick_off: '12:00:00', home: 'b3', away: 'a2', ...ground,
+      live: { period: 2, started_at: startedAt, home: 1, away: 1, status: 'playing' } }),
+    fx({ id: 'tp', phase_id: 'ph2', round: 2, round_label: 'third_place', date: d(1), kick_off: '18:30:00', home: 'b1', away: null, ...ground }),
+    fx({ id: 'fin', phase_id: 'ph2', round: 2, round_label: 'final', date: d(7), kick_off: '12:00:00', home: 'a1', away: null, ground: 'Estadio Municipal', ground_address: 'Av. del Estadio 1' }),
+  );
+  // Standings from the group results (3 points a win), places by points, goal difference, goals for.
+  const standings = [];
+  for (const [g, rows] of Object.entries(results)) {
+    const table = new Map();
+    const row = (id) => table.get(id) ?? table.set(id, { team: id, played: 0, won: 0, drawn: 0, lost: 0, gf: 0, ga: 0 }).get(id);
+    for (const [, h, a, hg, ag] of rows) {
+      const H = row(h), A = row(a);
+      H.played++; A.played++; H.gf += hg; H.ga += ag; A.gf += ag; A.ga += hg;
+      if (hg > ag) { H.won++; A.lost++; } else if (hg < ag) { A.won++; H.lost++; } else { H.drawn++; A.drawn++; }
+    }
+    [...table.values()].map((r) => ({ ...r, gd: r.gf - r.ga, pts: r.won * 3 + r.drawn }))
+      .sort((x, y) => y.pts - x.pts || y.gd - x.gd || y.gf - x.gf)
+      .forEach((r, i) => standings.push({ phase_id: 'ph1', group_id: g, place: i + 1, ...r }));
+  }
+  const s = (team, name, shirt, goals, assists) => ({ team, name, shirt, goals, assists });
+  return {
+    league: { name: 'Copa Primavera', season: '2026-27', colour: '#1565C0', game_format: '7', format: 'groups_knockout' },
+    teams, phases, fixtures, standings,
+    scorers: [
+      s('a1', 'Hugo M.', 9, 5, 2), s('b1', 'Iván S.', 7, 4, 1), s('a1', 'Álex R.', 10, 3, 1), s('a2', 'Pablo G.', 11, 3, 0),
+      s('b3', 'Raúl V.', 8, 3, 0), s('a3', null, 9, 2, 0), s('b2', 'Toni R.', 6, 2, 3), s('a4', 'Nico P.', 7, 2, 1), s('b4', 'Luis M.', 10, 1, 0),
+    ],
+    sanctions: [
+      { team: 'a4', name: 'Jorge L.', shirt: 5, reason: 'red', remaining: 2 },
+      { team: 'b3', name: null, shirt: 4, reason: 'yellows', remaining: 1 },
+    ],
+    updated_at: now.toISOString(),
+  };
 }

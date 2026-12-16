@@ -11,6 +11,9 @@ import * as votesLogic from './logic/votes.js';
 import * as cards from './logic/cards.js';
 import { BUCKET, SIGN_CHUNK } from './logic/crests.js';
 import { openMatch, pachangaRefusal } from './logic/pachanga.js';
+import { manageCalls } from './data-supabase-manage.js';
+import { moneyCalls } from './data-supabase-money.js';
+import * as manageDays from './logic/manage-days.js';
 
 export const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
 
@@ -99,6 +102,10 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
 
   return {
     demo: false,
+    // «Gestión» on the web (Miembros, Plantilla, Invitar): data-supabase-manage.js.
+    ...manageCalls({ sb, q, soft }),
+    // «Gestión» › Multas and Tesorería: data-supabase-money.js.
+    ...moneyCalls({ sb, q, soft }),
 
     /**
      * Signed URLs of crests and league logos in the private `team-media` bucket (Storage policies decide who reads
@@ -465,6 +472,104 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
       try { return openMatch(await q(sb.rpc('leave_open_match', { p_match: matchId }))); } catch (e) { throw pachangaError(e); }
     },
 
+    // ---- Management: days, call-ups and attendance (SupabaseManagement / SupabaseClubData / SupabaseKits) ----
+    // The web only hides what I can't do; RLS, days_guard, callups_limit and entity_frozen have the last word.
+
+    /** my_permissions(p_team) (0013): the role presets plus my member_permissions rows, as the server computes them. */
+    async myPermissions(teamId) { return (await q(sb.rpc('my_permissions', { p_team: teamId }))) ?? []; },
+
+    /** What the management screens need of the team besides teamContext: the call-up maximum and its language. */
+    async manageTeam(teamId) {
+      const [row] = await q(sb.from('teams').select('id,max_called_up,default_locale').eq('id', teamId));
+      return { maxCalledUp: row?.max_called_up ?? 18, locale: row?.default_locale ?? 'es' };
+    },
+    /** The team's rivals by name (RowMapping.rivals). */
+    async rivals(ctx) {
+      const rows = await q(sb.from('rivals').select(RIVAL_COLS).eq('team_id', ctx.team.id));
+      return rows.map((r) => ({ id: r.id, name: r.name ?? '', ground: r.ground ?? '', address: r.ground_address ?? '', url: r.ground_url ?? null }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }));
+    },
+    /** Every kit with its colours (RowMapping.fullKit), for the match kit and the call-up message. */
+    async teamKits(ctx) {
+      return (await q(sb.from('kits').select('id,team_id,name,shirt_colour,shorts_colour,socks_colour,player_id,keepers').eq('team_id', ctx.team.id))).map(manageDays.kit);
+    },
+    /** One day as the form edits it: the mapped day plus its rival id and its shared league fixture (0039). */
+    async manageDay(ctx, dayId) {
+      const [row] = await q(sb.from('days').select(`${DAY_COLS},league_fixture_id`).eq('id', dayId));
+      if (!row) return null;
+      const rivals = row.rival_id ? await q(sb.from('rivals').select(RIVAL_COLS).eq('id', row.rival_id)) : [];
+      return { ...map.day(row, new Map(rivals.map((r) => [r.id, r])), ctx.team.timezone), rivalId: row.rival_id ?? null, leagueFixtureId: row.league_fixture_id ?? null };
+    },
+    /**
+     * DayAdmin.saveDay: an update (never the status, score, call-up or kit) or an insert; a new match starts with the
+     * default call-up (CallupDefaults.defaultSquad of the active squad, up to max_called_up). Returns the day id.
+     */
+    async saveDay(ctx, form, maxCalledUp) {
+      const zone = ctx.team.timezone;
+      if (form.id) {
+        const rows = await q(sb.from('days').update(manageDays.dayWrite(form, zone)).eq('id', form.id).select('id'));
+        if (!rows?.length) throw new BackendError('not_allowed');
+        return form.id;
+      }
+      const [created] = await q(sb.from('days').insert(manageDays.dayInsert(form, ctx.team.id, zone)).select('id'));
+      if (!created) throw new BackendError('not_allowed');
+      if (form.kind !== 'training') {
+        const squad = (await q(sb.from('players').select(PLAYER_COLS).eq('team_id', ctx.team.id).eq('is_active', true))).map(map.player);
+        const ids = manageDays.defaultSquad(squad, maxCalledUp);
+        if (ids.length) await q(sb.from('callups').insert(ids.map((p) => ({ team_id: ctx.team.id, day_id: created.id, player_id: p }))));
+      }
+      return created.id;
+    },
+    async deleteDay(dayId) {
+      const rows = await q(sb.from('days').delete().eq('id', dayId).select('id'));
+      if (!rows?.length) throw new BackendError('not_allowed');
+    },
+    /** clear_day_replies (0020): checks 'calendar' and sends no «Baja» push; returns how many went. */
+    async clearDayReplies(dayId) { return q(sb.rpc('clear_day_replies', { p_day: dayId })); },
+    /** setCallup / confirmCallup: who leaves first, then who comes in; [confirm] closes it (days.callup_confirmed). */
+    async setCallup(ctx, dayId, ids, confirm) {
+      const current = (await q(sb.from('callups').select('day_id,player_id').eq('day_id', dayId))).map((c) => c.player_id);
+      const { removed, added } = manageDays.callupChange(current, ids);
+      if (removed.length) await q(sb.from('callups').delete().eq('day_id', dayId).in('player_id', removed));
+      if (added.length) await q(sb.from('callups').insert(added.map((p) => ({ team_id: ctx.team.id, day_id: dayId, player_id: p }))));
+      if (confirm) {
+        const rows = await q(sb.from('days').update({ callup_confirmed: true }).eq('id', dayId).select('id'));
+        if (!rows?.length) throw new BackendError('not_allowed');
+      }
+    },
+    /** days.kit_id ('callups' or 'calendar', days_guard). */
+    async setDayKit(dayId, kitId) {
+      const rows = await q(sb.from('days').update({ kit_id: kitId }).eq('id', dayId).select('id'));
+      if (!rows?.length) throw new BackendError('not_allowed');
+    },
+    /** The day's marks { playerId: { mark, wrongKit } }. */
+    async attendance(dayId) {
+      const rows = await q(sb.from('attendance').select('day_id,player_id,status,justified,wrong_kit').eq('day_id', dayId));
+      return Object.fromEntries(rows.filter((r) => manageDays.markOf(r)).map((r) => [r.player_id, { mark: manageDays.markOf(r), wrongKit: !!r.wrong_kit }]));
+    },
+    /** One mark (null = cleared), as SupabaseManagement.setAttendance. */
+    async setAttendance(ctx, dayId, playerId, mark) {
+      const row = manageDays.attendanceRow(ctx.team.id, dayId, playerId, mark);
+      if (!row) await q(sb.from('attendance').delete().eq('day_id', dayId).eq('player_id', playerId));
+      else await q(sb.from('attendance').upsert(row, { onConflict: 'day_id,player_id' }));
+    },
+    /** Several marks at once («Marcar al resto presentes», «Pasar lista según avisos»). */
+    async setAttendanceMany(ctx, dayId, marks) {
+      const rows = Object.entries(marks).map(([playerId, mark]) => manageDays.attendanceRow(ctx.team.id, dayId, playerId, mark)).filter(Boolean);
+      const came = rows.filter((r) => r.status !== 'absent'), absent = rows.filter((r) => r.status === 'absent');
+      if (came.length) await q(sb.from('attendance').upsert(came, { onConflict: 'day_id,player_id' }));
+      if (absent.length) await q(sb.from('attendance').upsert(absent, { onConflict: 'day_id,player_id' }));
+    },
+    /** «Sin equipación» of someone who came (never an absence). */
+    async setWrongKit(dayId, playerId, wrongKit) {
+      const rows = await q(sb.from('attendance').update({ wrong_kit: wrongKit }).eq('day_id', dayId).eq('player_id', playerId).neq('status', 'absent').select('player_id'));
+      if (!rows?.length) throw new BackendError('not_allowed');
+    },
+    /** What apply_day_fines itself checks: can_do(team, {fines_manage}, 'fines'). */
+    async canApplyFines(teamId) { return (await soft(sb.rpc('can_do', { p_team: teamId, p_perms: ['fines_manage'], p_feature: 'fines' }), false)) === true; },
+    /** apply_day_fines(p_day): late without warning and wrong kit, never twice; how many it put. */
+    async applyDayFines(dayId) { return (await q(sb.rpc('apply_day_fines', { p_day: dayId }))) ?? 0; },
+
     // ---- Account ----
 
     /**
@@ -497,4 +602,29 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
       await sb.auth.signOut().catch(() => {});
     },
   };
+}
+
+/**
+ * The public league page (`?liga=<CODE>`): `public_league(p_code)` with the anon key and no session, as a plain
+ * PostgREST call (no supabase-js, no auth: the page opens fast from WhatsApp, signed in or not). The raw jsonb or
+ * null (unknown / turned off link); a failure throws a classified BackendError.
+ */
+export async function fetchPublicLeague(config, code, fetcher = (...a) => fetch(...a)) {
+  let res;
+  try {
+    res = await fetcher(`${String(config.supabaseUrl).replace(/\/$/, '')}/rest/v1/rpc/public_league`, {
+      method: 'POST',
+      headers: { apikey: config.supabaseAnonKey, Authorization: `Bearer ${config.supabaseAnonKey}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ p_code: code }),
+      cache: 'no-store',
+    });
+  } catch (e) { throw new BackendError('network', e); }
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { /* not JSON */ }
+    throw new BackendError(classify({ status: res.status, ...(body ?? {}) }), body);
+  }
+  const text = await res.text();
+  if (!text.trim()) return null;
+  try { return JSON.parse(text); } catch (e) { throw new BackendError('unknown', e); }
 }

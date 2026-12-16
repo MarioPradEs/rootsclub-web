@@ -6,7 +6,9 @@ import * as V from './logic/votes.js';
 import * as VUI from './votes-ui.js';
 import * as C from './logic/cards.js';
 import * as CUI from './cards-ui.js';
-import { createBackend } from './backend.js';
+import { createBackend, createPublicSource } from './backend.js';
+import { ligaFromSearch } from './logic/public-league.js';
+import { startPublicLeague } from './public-league-ui.js';
 import * as R from './logic/replies.js';
 import { zoned, shortTime, relativeDay, timeText, formatDate } from './logic/time.js';
 import { formatMoney } from './logic/money.js';
@@ -17,7 +19,12 @@ import * as J from './logic/join.js';
 import * as JUI from './join-ui.js';
 import * as P from './logic/pachanga.js';
 import * as PUI from './pachanga-ui.js';
-import { installCrests } from './crests.js';
+import { installCrests, clearCrests } from './crests.js';
+import { managePage, hasManage, manageRow, MANAGE_ICON } from './manage-menu.js';
+import { installManage } from './manage-members-ui.js';
+import { installMoney } from './manage-money-ui.js';
+import * as MDUI from './manage-days-ui.js';
+import { myAccess } from './logic/perms.js';
 import { WEB_VERSION, updateDue, bannerState, shouldReload } from './logic/version.js';
 import {
   esc, attr, ICON, shield, rivalShield, kindLabel, dayTitle, versus, timeLine, statusTag, replyPill, replyButtons,
@@ -142,7 +149,13 @@ async function render() {
 // ---------- Team context ----------
 
 async function teamCtx(teamId) {
-  if (!S.ctx.has(teamId)) S.ctx.set(teamId, await S.backend.teamContext(S.user.id, teamId));
+  if (!S.ctx.has(teamId)) {
+    const ctx = await S.backend.teamContext(S.user.id, teamId);
+    // My permissions (my_permissions, 0013) and roles, for «Gestión»: none when they cannot be read or the team is
+    // paused (the tab and the buttons just hide). logic/perms.js myAccess keeps them on ctx.access (and ctx.perms).
+    if (ctx) await myAccess(S.backend, ctx, S.user.id);
+    S.ctx.set(teamId, ctx);
+  }
   return S.ctx.get(teamId);
 }
 
@@ -162,6 +175,7 @@ function teamShell(ctx, active, body) {
     <main class="page">${body}</main>
     <nav class="tabs" aria-label="${attr(ctx.team.name)}">
       ${tab('home', ICON.home, t('nav_home'))}${tab('calendar', ICON.calendar, t('nav_matches'))}${tab('team', ICON.team, t('nav_team'))}${tab('money', ICON.money, t('nav_money'))}
+      ${hasManage(ctx) ? tab('manage', MANAGE_ICON, t('web_manage_tab')) : ''}
     </nav>`;
 }
 
@@ -472,6 +486,7 @@ const PAGES = {
     const rest = showAll ? coming : coming.slice(0, 4);
     return teamShell(ctx, 'home', `
       ${!ctx.playerId ? `<p class="banner soft">${esc(t('web_no_player'))}</p>` : ''}
+      ${manageRow(ctx)}
       ${owed}
       ${VUI.homeTodo(ctx.team.id, voting)}
       ${next ? `<h2 class="label">${esc(t('home_next_match'))}</h2>${nextCard}` : ''}
@@ -532,10 +547,13 @@ const PAGES = {
     const kit = d.kitId ? ctx.kits.get(d.kitId) : null;
     const people = R.expected(d, det.players, det.callupIds, det.replies);
     const { counts, rows } = R.replyCounts(people, det.replies);
+    const manage = await MDUI.dayButtons(ctx, d);
+    if (token !== S.token) return null;
     const rowsHtml = rows.map((r) => `<li class="p ${r.state}"><span class="num">${r.player.shirtNumber ?? ''}</span>
         <span class="name">${esc(r.player.displayName)}</span>${replyPill(r.reply)}</li>`).join('');
     return teamShell(ctx, d.date < now.slice(0, 10) ? 'calendar' : 'home', `
       <button type="button" class="back-link" data-act="back" data-team="${attr(ctx.team.id)}">${ICON.back}<span>${esc(t('web_back'))}</span></button>
+      ${manage}
       <section class="match static">
         <span class="tag">${esc(kindLabel(d.kind))}${d.matchday ? ` · ${esc(t('match_matchday', d.matchday))}` : ''}</span>
         ${vsCrests(d, ctx.team, 44)}
@@ -604,6 +622,20 @@ const PAGES = {
       <p class="note">${esc(t('table_hint'))}</p>` : empty(t('table_empty'));
     return teamShell(ctx, 'team', seg + table);
   },
+
+  /** «Gestión» (managers only): its menu and sections (manage-menu.js): Miembros, Plantilla, Invitar in manage-members-ui.js; Multas, Tesorería in manage-money-ui.js. */
+  async team_manage(route, token) {
+    const ctx = await teamCtx(route.teamId);
+    if (!ctx) return null;
+    setClub(ctx.team.colour);
+    const body = await managePage({ route, token, ctx, badges: MGUI.badges });
+    return body == null || token !== S.token ? null : teamShell(ctx, 'manage', body);
+  },
+  // Gestión › Calendario, Convocatorias, Pasar lista and the day's own buttons (manage-days-ui.js).
+  team_mdays: (route, token) => MDUI.listPage(route, token),
+  team_dayedit: (route, token) => MDUI.dayEditPage(route, token),
+  team_callup: (route, token) => MDUI.callupPage(route, token),
+  team_attendance: (route, token) => MDUI.attendancePage(route, token),
 
   async team_money(route, token) {
     const ctx = await teamCtx(route.teamId);
@@ -1163,6 +1195,8 @@ async function onJoin(form) {
 
 // ---------- Events ----------
 
+MDUI.install(root, { S, teamCtx, teamShell, render, go, toast, nowIn, route: parseRoute });
+
 root.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
@@ -1223,6 +1257,10 @@ root.addEventListener('click', async (e) => {
   }
 });
 
+// «Gestión» › Miembros, Plantilla, Invitar: their own [data-mg] clicks and sheets.
+const MGUI = installManage({ root, S, render: () => render(), toast, sheet });
+installMoney({ root, S, render: () => render(), toast, sheet });
+
 root.addEventListener('input', (e) => {
   if (e.target.id === 'code-input') onCodeInput(e.target);
   if (e.target.id === 'delete-word') {
@@ -1240,6 +1278,7 @@ root.addEventListener('submit', (e) => {
 });
 
 function afterSignOut() {
+  clearCrests();
   S.user = null; S.age = null; S.ctx.clear(); S.underAge = false;
   history.replaceState(null, '', location.pathname + location.search);
   render();
@@ -1312,6 +1351,14 @@ async function registerWorker() {
 async function start() {
   applyTheme();
   await load(detect());
+  // The public league page (?liga=CODE): read only, no account and no sign-in, signed in or not; `?liga=` stays in
+  // the address (it is the link people share). Nothing of the app below runs.
+  const liga = ligaFromSearch(location.search);
+  if (liga !== undefined) {
+    const source = await createPublicSource(location);
+    startPublicLeague({ root, code: liga, source, appHref: location.pathname + (source?.demo ? '?demo=1' : '') });
+    return;
+  }
   loadAndroid();
   // A join link (?code=ABC-1234): kept for after sign-in and taken off the address before supabase-js reads it.
   const invite = J.inviteFromSearch(location.search);

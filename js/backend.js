@@ -22,12 +22,29 @@ export async function loadConfig() {
   }
 }
 
+/**
+ * What the public league page (`?liga=`) reads: { demo, publicLeague(code) → raw jsonb | null }. No supabase-js and no
+ * session (the anon key only), so it opens fast and the same for everybody; null when the web has no config.
+ */
+export async function createPublicSource(location) {
+  const config = await loadConfig();
+  if (demoAllowed(location, config)) {
+    const { createFakeAdapter } = await import('./data-fake.js');
+    const p = new URLSearchParams(location.search);
+    const fake = createFakeAdapter({ offline: p.has('offline') });
+    return { demo: true, publicLeague: (code) => fake.publicLeague(code) };
+  }
+  if (!config?.supabaseUrl || !config?.supabaseAnonKey) return null;
+  const { fetchPublicLeague } = await import('./data-supabase.js');
+  return { demo: false, publicLeague: (code) => fetchPublicLeague(config, code) };
+}
+
 export async function createBackend(location) {
   const config = await loadConfig();
   if (demoAllowed(location, config)) {
     const { createFakeAdapter } = await import('./data-fake.js');
     const p = new URLSearchParams(location.search);
-    return createFakeAdapter({ signedOut: p.has('signedout'), ageCheck: p.has('age'), empty: p.has('empty'), offline: p.has('offline'), admins: p.get('admins') });
+    return createFakeAdapter({ signedOut: p.has('signedout'), ageCheck: p.has('age'), empty: p.has('empty'), offline: p.has('offline'), admins: p.get('admins'), role: p.get('role') });
   }
   if (!config?.supabaseUrl || !config?.supabaseAnonKey) return null;
   const { createSupabaseAdapter } = await import('./data-supabase.js');
