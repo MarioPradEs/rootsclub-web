@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111317">
+<meta name="description" content="Planes y precios de Roots Club para equipos y ligas de fútbol.">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Roots Club · Planes</title>
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+@font-face{font-family:Barlow;src:url(fonts/BarlowCondensed-ExtraBold.ttf) format('truetype');font-weight:800;font-display:swap}
+:root{--bg:#0b0c0f;--card:#16181d;--line:#2a2d35;--ink:#f2f3f5;--mut:#a3a8b3;--red:#c62828;--redInk:#ff6b5e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px max(4vw,16px) 48px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{font:800 32px/1 Barlow,sans-serif;color:var(--redInk);letter-spacing:.5px;text-decoration:none}
+.lang{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.lang button{font:600 15px system-ui,sans-serif;min-height:44px;min-width:52px;border:0;background:transparent;color:var(--ink);cursor:pointer}
+.lang button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible,a:focus-visible{outline:3px solid var(--redInk);outline-offset:2px}
+h1{font:800 clamp(34px,6vw,54px)/1.02 Barlow,sans-serif;text-transform:uppercase;margin:28px 0 8px}
+h2{font:800 26px/1.1 Barlow,sans-serif;text-transform:uppercase;letter-spacing:.5px;color:var(--mut);margin:34px 0 12px}
+.lead{color:var(--mut);max-width:60ch;margin:0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;display:flex;flex-direction:column}
+.card.star{border:2px solid var(--red)}
+.who{color:var(--mut);font-size:14px}
+.card h3{font:800 28px/1 Barlow,sans-serif;text-transform:uppercase;margin:6px 0 10px}
+.price{font:800 36px/1 Barlow,sans-serif}
+.price small{font:500 15px system-ui,sans-serif;color:var(--mut)}
+.card ul{margin:12px 0 0;padding-left:1.1em}.card li{margin:4px 0}
+.lim{margin-top:auto;padding-top:12px;border-top:1px dashed var(--line);font-size:14px;color:var(--mut)}
+.card ul+.lim{margin-top:14px}
+.custom{margin-top:34px;background:var(--card);border:2px solid var(--red);border-radius:16px;padding:22px}
+.custom h2{color:var(--ink);margin:0 0 8px}
+.custom p{margin:0 0 8px;max-width:65ch}
+.path{font-weight:600;color:var(--redInk)}
+.note{color:var(--mut);font-size:14px;margin-top:22px}
+html.en .es,html:not(.en) .en{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+ <a class="brand" href="./">ROOTS CLUB</a>
+ <div class="lang" role="group" aria-label="Idioma / Language"><button id="bES" aria-pressed="true">ES</button><button id="bEN" aria-pressed="false">EN</button></div>
+</header>
+
+<h1><span class="es">Planes</span><span class="en">Plans</span></h1>
+<p class="lead"><span class="es">Todos los equipos empiezan gratis. Precios al mes, IVA incluido.</span><span class="en">Every team starts for free. Monthly prices, VAT included.</span></p>
+
+<h2><span class="es">Equipos</span><span class="en">Teams</span></h2>
+<div class="cards" id="teams"></div>
+
+<h2><span class="es">Organizadores de liga</span><span class="en">League organisers</span></h2>
+<div class="cards" id="leagues"></div>
+
+<h2><span class="es">Pachangas</span><span class="en">Pick-up games</span></h2>
+<div class="cards" id="pickup"></div>
+
+<section class="custom" id="contacto">
+ <h2><span class="es">Plan personalizado</span><span class="en">Custom plan</span></h2>
+ <p><span class="es">Contacta con nosotros para un plan personalizado que se ajuste a tus necesidades. También para activar cualquiera de los planes de arriba.</span><span class="en">Contact us for a custom plan that fits your needs. Also to activate any of the plans above.</span></p>
+ <p><span class="es">Escríbenos desde la app: <span class="path">Mi cuenta › Contacto y soporte</span>.</span><span class="en">Write to us from the app: <span class="path">My account › Contact and support</span>.</span></p>
+</section>
+
+<p class="note"><span class="es">Los precios pueden cambiar. El plan de cada equipo se ve en la app, en Más › «Tu plan».</span><span class="en">Prices may change. Each team's plan is shown in the app, under More › "Your plan".</span></p>
+</div>
+
+<script>
+{
+const L=(es,en)=>`<span class="es">${es}</span><span class="en">${en}</span>`;
+const team=[
+ {n:['Gratis','Free'],w:['Equipo de amigos que empieza',"Friends' team getting started"],p:['0 €','€0'],
+  f:[['Calendario de partidos y entrenamientos','Match and training calendar'],['Convocatorias con respuestas Voy · Tarde · No puedo','Call-ups with Going · Late · Can\'t go replies'],['Asistencia y avisos en el móvil','Attendance and phone notifications'],['Resultados, clasificación, goles y asistencias','Results, table, goals and assists'],['Escudo y colores del equipo','Team crest and colours']],
+  l:['Hasta 25 jugadores · sin fotos de jugador · con anuncios','Up to 25 players · no player photos · with ads']},
+ {n:['Plus','Plus'],w:['Equipo con multas y cuotas','Team with fines and fees'],p:['9,99 €','€9.99'],star:1,
+  f:[['Todo lo de Gratis','Everything in Free'],['Multas, cuotas y caja del equipo','Fines, fees and the team kitty'],['MVP de cada partido','Man of the match votes'],['Estadísticas completas y valoraciones','Full stats and ratings'],['Tema, fondo y equipaciones','Theme, background and kits'],['Sin anuncios','No ads']],
+  l:['Hasta 40 jugadores','Up to 40 players']},
+ {n:['Pro','Pro'],w:['Entrenador y cuerpo técnico','Coach and coaching staff'],p:['14,99 €','€14.99'],
+  f:[['Todo lo de Plus','Everything in Plus'],['Fotos de los jugadores','Player photos'],['Pizarra táctica','Tactics board'],['Directo con campo, banquillo y sistema','Live match with pitch, bench and formation'],['Exportar a hoja de cálculo','Export to spreadsheet']],
+  l:['Jugadores sin límite · 7 días de prueba gratis, una vez por cuenta','Unlimited players · 7-day free trial, once per account']},
+ {n:['Club','Club'],w:['Club con varias categorías','Club with several age groups'],p:['24,99 €','€24.99'],
+  f:[['Pro en todos los equipos del club','Pro on every club team'],['Escudo y colores del club en cada equipo','Club crest and colours on each team'],['Directiva, tesorería y coordinador','Board, treasurer and coordinator'],['Calendario de todo el club','Whole-club calendar']],
+  l:['Hasta 6 equipos','Up to 6 teams']}
+];
+const league=[
+ {n:['Liga','League'],w:['Liga de amigos o de barrio',"Friends' or local league"],p:['14,99 €','€14.99'],star:1,
+  f:[['Calendario, jornadas, resultados y clasificación','Schedule, matchdays, results and table'],['Plantillas de liga e invitados','League rosters and guests'],['Árbitros con acta en directo','Referees with a live match report'],['Dinero de la liga: cuotas, arbitrajes y multas','League money: fees, referee pay and fines']],
+  l:['Hasta 12 equipos · los equipos que juegan no pagan por la liga','Up to 12 teams · teams that play pay nothing for the league']},
+ {n:['Liga Pro','League Pro'],w:['Liga grande, divisiones o copa','Big league, divisions or cup'],p:['29,99 €','€29.99'],
+  f:[['Todo lo de Liga','Everything in League'],['Equipos sin límite','Unlimited teams'],['Varias competiciones: grupos, fases y copa','Several competitions: groups, stages and cup'],['Escudo y colores de la liga','League crest and colours']],
+  l:['Los equipos que juegan no pagan por la liga','Teams that play pay nothing for the league']}
+];
+const pickup=[
+ {n:['Organizador de pachangas','Pick-up organiser'],w:['Quien monta pachangas abiertas','Whoever runs open pick-up games'],p:['A consultar','On request'],star:1,
+  f:[['Crear pachangas abiertas, sin necesidad de liga','Create open pick-up games, no league needed'],['Invitar a jugadores','Invite players'],['Ver quién se apunta a cada pachanga','See who signs up for each game'],['El dinero de cada partido lo cobras tú','You collect the money for each game']],
+  l:['Precio a consultar: escríbenos','Price on request: write to us']},
+ {n:['Jugador de pachangas','Pick-up player'],w:['Quien quiere jugar pachangas','Whoever wants to play pick-up games'],p:['2,99 €','€2.99'],
+  f:[['Crear tu perfil es gratis','Creating your profile is free'],['Apuntarte a las pachangas de los organizadores','Sign up for organisers\' pick-up games']],
+  l:['Cada partido se paga aparte al organizador','Each game is paid separately to the organiser']}
+];
+const card=c=>`<article class="card${c.star?' star':''}"><div class="who">${L(...c.w)}</div><h3>${L(...c.n)}</h3>`+
+ `<div class="price">${L(...c.p)} <small>${c.p[0]==='0 €'||c.p[0]==='A consultar'?'':L('al mes','a month')}</small></div>`+
+ `<ul>${c.f.map(x=>`<li>${L(...x)}</li>`).join('')}</ul><div class="lim">${L(...c.l)}</div></article>`;
+document.getElementById('teams').innerHTML=team.map(card).join('');
+document.getElementById('leagues').innerHTML=league.map(card).join('');
+document.getElementById('pickup').innerHTML=pickup.map(card).join('');
+const root=document.documentElement,bE=document.getElementById('bES'),bN=document.getElementById('bEN');
+const setL=l=>{root.classList.toggle('en',l==='en');root.lang=l;bE.setAttribute('aria-pressed',String(l==='es'));bN.setAttribute('aria-pressed',String(l==='en'))};
+bE.addEventListener('click',()=>setL('es'));bN.addEventListener('click',()=>setL('en'));
+setL(/^en/i.test(navigator.language||'')&&!/^es/i.test(navigator.language||'')?'en':'es');
+}
+</script>
+</body>
+</html>

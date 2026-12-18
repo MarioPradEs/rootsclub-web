@@ -6,7 +6,10 @@ import * as V from './logic/votes.js';
 import * as VUI from './votes-ui.js';
 import * as C from './logic/cards.js';
 import * as CUI from './cards-ui.js';
-import { createBackend, createPublicSource } from './backend.js';
+import { createBackend, createPublicSource, createGuestRefereeSource } from './backend.js';
+import { actaActions, sheet } from './acta-dialogs.js';
+import { arbitroFromSearch } from './logic/guest-referee.js';
+import { startGuestReferee } from './guest-referee-ui.js';
 import { ligaFromSearch } from './logic/public-league.js';
 import { startPublicLeague } from './public-league-ui.js';
 import * as R from './logic/replies.js';
@@ -773,163 +776,14 @@ async function refreshActa(fixtureId) {
   redrawActa();
 }
 
-async function onActaNext() {
-  const a = S.acta;
-  const ab = a && RF.abilities(a);
-  if (!ab?.next) return;
-  const step = ab.next;
-  if (step.phase === 'final' && !confirm(t('web_ref_final_confirm'))) return;
-  const ok = await actaWrite(() => S.backend.setReportPhase(a.fixture.id, step));
-  // 0045: the referee's «Final» asks for the match MVP (skippable, can be picked later).
-  if (ok && step.phase === 'final' && S.acta && !S.acta.mvp) mvpDialog();
-}
-
-function onActaTimeout(side) {
-  const a = S.acta;
-  if (!a || !RF.abilities(a).canCallTimeout(side)) return;
-  const m = RF.clockMinute(a.report, Date.now());
-  const draft = { side, kind: 'timeout', minute: m?.minute ?? null, added: m?.added ?? 0, person: null, assist: null };
-  actaWrite(() => S.backend.addReportEvent(a.fixture.id, draft));
-}
-
-/** A bottom sheet whose form is rebuilt by [draw]; resolves when closed. */
-function sheet(draw, wire) {
-  const dlg = document.createElement('dialog');
-  dlg.className = 'sheet';
-  document.body.append(dlg);
-  const close = () => { dlg.close(); dlg.remove(); };
-  const paint = () => { dlg.innerHTML = draw(); wire(dlg, paint, close); dlg.querySelector('[data-close]')?.addEventListener('click', close); };
-  dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
-  paint();
-  dlg.showModal();
-  return dlg;
-}
-
-/** «Apuntar en el acta» / «Editar esta línea» (Android's ReportEventDialog and MatchReportViewModel.saveEvent). */
-function eventDialog(kind, side, editing = null) {
-  const a = S.acta;
-  if (!a || !RF.abilities(a).canWriteLines) return;
-  const clock = RF.clockMinute(a.report, Date.now());
-  const d = {
-    kind, side, editing, busy: false, error: '', badMinute: false,
-    person: editing ? RUI.rosterKey(editing.person) : '', assist: editing ? RUI.rosterKey(editing.assist) : '',
-    minute: editing ? RF.formatMinute(editing.minute, editing.added) : clock ? RF.formatMinute(clock.minute, clock.added) : '',
-  };
-  sheet(() => RUI.eventForm(a, d), (dlg, paint, close) => {
-    const form = dlg.querySelector('form');
-    const keep = () => { d.minute = form.minute.value; };
-    dlg.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => { keep(); d.kind = b.dataset.kind; d.error = ''; d.badMinute = false; if (d.kind !== 'goal') d.assist = ''; paint(); }));
-    dlg.querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => {
-      keep(); if (d.side !== b.dataset.side) { d.side = b.dataset.side; d.person = ''; d.assist = ''; } d.error = ''; paint();
-    }));
-    form.addEventListener('change', (e) => {
-      if (e.target.name === 'person') { keep(); d.person = e.target.value; if (d.assist === d.person) d.assist = ''; paint(); }
-      if (e.target.name === 'assist') d.assist = e.target.value;
-    });
-    dlg.querySelector('[data-remove]')?.addEventListener('click', async () => {
-      if (!confirm(t('report_edit_remove_confirm'))) return;
-      close();
-      actaWrite(() => S.backend.deleteReportEvent(editing.id));
-    });
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (d.busy) return;
-      keep();
-      const minute = RF.parseMinute(d.minute);
-      if (!minute) { d.badMinute = true; d.error = ''; return paint(); }
-      const people = a.roster.filter((p) => p.side === d.side);
-      const person = d.kind === 'timeout' ? null : people.find((p) => RUI.rosterKey(p) === d.person) ?? null;
-      const assist = d.kind === 'goal' ? people.find((p) => RUI.rosterKey(p) === d.assist) ?? null : null;
-      // 0047: a yellow to a player already booked in this report is his second yellow.
-      const kind2 = RF.cardKind(d.kind, person, a.events, editing?.id ?? null);
-      const draft = { side: d.side, kind: kind2, minute: minute.minute, added: minute.added, person, assist };
-      const p = a.report.periods ?? RF.DEFAULT_PERIODS;
-      const timeoutGone = kind2 === 'timeout' && !RF.timeoutLeft(a.events, d.side, RF.halfOfMinute(minute.minute ?? 0, p), a.report.timeouts, p, a.report.secondHalfAt, editing?.id ?? null);
-      const bad = RF.checkEvent(draft, a.fixture.home.id, a.fixture.away.id, a.roster, a.report.gameFormat === '5');
-      if (bad || timeoutGone) { d.badMinute = false; d.error = t(bad ? 'league_error_bad_event' : 'league_error_timeouts_used_up'); return paint(); }
-      d.busy = true; d.error = ''; d.badMinute = false; paint();
-      try {
-        if (editing) await S.backend.updateReportEvent(editing.id, draft); else await S.backend.addReportEvent(a.fixture.id, draft);
-        close();
-        if (S.acta) S.acta.failed = null;
-        await refreshActa(a.fixture.id);
-      } catch (err) {
-        d.busy = false;
-        d.error = err?.kind === 'network' ? t('web_ref_offline') : refusalText(err);
-        paint();
-      }
-    });
-  });
-}
-
-/** «Elige el MVP del partido» (0045): both rosters; «Ahora no» leaves it for later. */
-function mvpDialog() {
-  const a = S.acta;
-  if (!a) return;
-  const d = { picked: a.mvp?.id ? `${a.mvp.kind}:${a.mvp.id}` : '', busy: false, error: '' };
-  sheet(() => RUI.mvpForm(a, d), (dlg, paint, close) => {
-    const form = dlg.querySelector('form');
-    form.addEventListener('change', (e) => { if (e.target.name === 'mvp') d.picked = e.target.value; });
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (d.busy) return;
-      const person = a.roster.find((p) => RUI.rosterKey(p) === d.picked) ?? null;
-      d.busy = true; d.error = ''; paint();
-      try {
-        await S.backend.setReportMvp(a.fixture.id, person);
-        close();
-        await refreshActa(a.fixture.id);
-      } catch (err) {
-        d.busy = false;
-        d.error = err?.kind === 'network' ? t('web_ref_offline') : refusalText(err);
-        paint();
-      }
-    });
-  });
-}
-
-/** «Añadir invitado» (Android's GuestDialog + MatchReportViewModel.saveGuest); only while the side is under the max. */
-function guestDialog(side) {
-  const a = S.acta;
-  if (!a || RF.abilities(a).guestBlock(side)) return;
-  const d = { side, name: '', number: '', busy: false, error: '', offline: false };
-  sheet(() => RUI.guestForm(a, d), (dlg, paint) => {
-    const form = dlg.querySelector('form');
-    const keep = () => { d.name = form.gname.value; d.number = form.number.value; };
-    form.addEventListener('input', () => { keep(); dlg.querySelector('[data-save]').disabled = d.busy || !d.name.trim(); });
-    form.number.addEventListener('input', () => { form.number.value = form.number.value.replace(/\D/g, '').slice(0, 2); d.number = form.number.value; });
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (d.busy) return;
-      keep();
-      const guest = RF.checkGuest(d.name, d.number);
-      if (!guest) { d.error = t('league_error_bad_guest'); d.offline = false; return paint(); }
-      d.busy = true; d.error = ''; paint();
-      try {
-        await S.backend.addGuest(a.fixture.id, side, guest.name, guest.number);
-        dlg.close(); dlg.remove();
-        if (S.acta) S.acta.failed = null;
-        await refreshActa(a.fixture.id);
-      } catch (err) {
-        d.busy = false;
-        // Without connection nothing is saved: the sheet keeps what was typed and «Añadir» tries again.
-        d.offline = err?.kind === 'network';
-        d.error = d.offline ? t('web_ref_offline') : refusalText(err);
-        paint();
-      }
-    });
-    if (!d.busy) setTimeout(() => form.gname.focus(), 0);
-  });
-}
-
-/** «Quitar» a guest: asks first (his goals and cards go with him), then delete_league_match_guest. */
-function onGuestDelete(guestId) {
-  const a = S.acta;
-  const g = a?.roster.find((p) => p.kind === 'guest' && p.id === guestId);
-  if (!g || !RF.abilities(a).editing) return;
-  if (!confirm(t('report_guest_delete_confirm', g.name))) return;
-  actaWrite(() => S.backend.deleteGuest(guestId));
-}
+/** The acta's actions and sheets (acta-dialogs.js), writing as the signed-in referee. */
+const actaActs = actaActions({
+  acta: () => S.acta,
+  backend: () => S.backend,
+  write: actaWrite,
+  saved: async (fixtureId) => { if (S.acta) S.acta.failed = null; await refreshActa(fixtureId); },
+  failText: (err) => (err?.kind === 'network' ? t('web_ref_offline') : refusalText(err)),
+});
 
 // ---------- Reply dialog ----------
 
@@ -1230,13 +1084,7 @@ root.addEventListener('click', async (e) => {
     return render();
   }
   if (act === 'reply') return onReply(el);
-  if (act === 'acta-next') return onActaNext();
-  if (act === 'acta-ev') return eventDialog(el.dataset.kind, el.dataset.side);
-  if (act === 'acta-timeout') return onActaTimeout(el.dataset.side);
-  if (act === 'acta-edit') { const ev = S.acta?.events.find((x) => x.id === el.dataset.id); if (ev) eventDialog(ev.kind, ev.side, ev); return; }
-  if (act === 'acta-mvp') return mvpDialog();
-  if (act === 'acta-guest') return guestDialog(el.dataset.side);
-  if (act === 'acta-guest-del') return onGuestDelete(el.dataset.id);
+  if (actaActs.onAct(act, el)) return;
   if (act === 'vote-cast') return onVoteCast(el);
   if (act === 'league-vote') return onLeagueVote(el);
   if (act === 'vote-voters') return onVoters(el);
@@ -1357,6 +1205,14 @@ async function start() {
   if (liga !== undefined) {
     const source = await createPublicSource(location);
     startPublicLeague({ root, code: liga, source, appHref: location.pathname + (source?.demo ? '?demo=1' : '') });
+    return;
+  }
+  // The guest referee's page (?arbitro=CODE, 0067): the match's link + its 4-digit code, no account needed (signed in
+  // or not, it never uses the session). `?arbitro=` stays in the address; nothing of the app below runs.
+  const arbitro = arbitroFromSearch(location.search);
+  if (arbitro !== undefined) {
+    const source = await createGuestRefereeSource(location);
+    startGuestReferee({ root, code: arbitro, source, appHref: location.pathname + (source?.demo ? '?demo=1' : '') });
     return;
   }
   loadAndroid();

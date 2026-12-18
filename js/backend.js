@@ -39,6 +39,23 @@ export async function createPublicSource(location) {
   return { demo: false, publicLeague: (code) => fetchPublicLeague(config, code) };
 }
 
+/**
+ * What the guest referee's page (`?arbitro=`, 0067) calls: preview, enter and the guest_referee_* writes, with the anon
+ * key and no session (data-supabase.js createGuestRefereeApi), or the demo match (data-fake-guest-referee.js); null
+ * when the web has no config.
+ */
+export async function createGuestRefereeSource(location) {
+  const config = await loadConfig();
+  if (demoAllowed(location, config)) {
+    const { createFakeGuestReferee } = await import('./data-fake-guest-referee.js');
+    const p = new URLSearchParams(location.search);
+    return createFakeGuestReferee({ offline: p.has('offline') });
+  }
+  if (!config?.supabaseUrl || !config?.supabaseAnonKey) return null;
+  const { createGuestRefereeApi } = await import('./data-supabase.js');
+  return createGuestRefereeApi(config);
+}
+
 export async function createBackend(location) {
   const config = await loadConfig();
   if (demoAllowed(location, config)) {

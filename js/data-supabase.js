@@ -76,6 +76,8 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
     if (res.error) throw new BackendError(classify(res.error), res.error);
     return res.data;
   }
+  // A row of league_report_line_authors (0069) or league_report_guest_authors (0067) as the fields ref.event reads.
+  const authorFields = (x) => (!x ? {} : 'author' in x ? { author: x.author, author_name: x.name } : { guest_name: x.guest_name });
   /** Same, but an older project without the table / function gives [fallback] (Android's runCatching). */
   const soft = async (builder, fallback) => { try { return await q(builder); } catch (e) { if (e.kind === 'network') throw e; return fallback; } };
 
@@ -388,14 +390,18 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
     /** One fixture's report: head (+ periods 0048 and rules 0056, best effort), lines, both rosters and the official MVP. */
     async report(fixtureId) {
       const p = { p_fixture: fixtureId };
-      const [head, periods, rules, events, roster, mvps] = await Promise.all([
+      const [head, periods, rules, events, roster, mvps, authors] = await Promise.all([
         q(sb.rpc('league_report', p)), soft(sb.rpc('league_report_periods', p), []), soft(sb.rpc('league_report_rules', p), []),
         q(sb.rpc('league_report_events_list', p)), q(sb.rpc('referee_fixture_roster', p)), soft(sb.rpc('league_report_mvps', p), []),
+        // 0069: who wrote each line (guest, referee, organiser); a server without it falls back to 0067's guest authors.
+        soft(sb.rpc('league_report_line_authors', p), null).then((rows) => rows ?? soft(sb.rpc('league_report_guest_authors', p), [])),
       ]);
       if (!head?.[0]) return null;
+      const byId = new Map((authors ?? []).filter((x) => x?.event_id).map((x) => [x.event_id, x]));
       return {
         report: ref.report(head[0], periods?.[0] ?? null, rules?.[0] ?? null),
-        events: (events ?? []).map(ref.event).filter(Boolean),
+        events: (events ?? []).map((row) => ref.event({ ...row, ...authorFields(byId.get(row.event_id)) })).filter(Boolean)
+          .map((e) => (e.author?.kind === 'guest' ? { ...e, guestName: e.author.name } : e)),
         roster: (roster ?? []).map(ref.person),
         mvp: mvps?.[0] ? ref.mvp(mvps[0]) : null,
       };
@@ -605,17 +611,47 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
 }
 
 /**
- * The public league page (`?liga=<CODE>`): `public_league(p_code)` with the anon key and no session, as a plain
- * PostgREST call (no supabase-js, no auth: the page opens fast from WhatsApp, signed in or not). The raw jsonb or
+ * The public league page (`?liga=<CODE>`): `public_league(p_code)` with the anon key and no session. The raw jsonb or
  * null (unknown / turned off link); a failure throws a classified BackendError.
  */
-export async function fetchPublicLeague(config, code, fetcher = (...a) => fetch(...a)) {
+export const fetchPublicLeague = (config, code, fetcher) => rpcAnon(config, 'public_league', { p_code: code }, fetcher);
+
+/**
+ * The guest referee's page (`?arbitro=<CODE>`, 0067), anon key and no session: the preview, the entry with the code
+ * and the report through the guest_referee_* wrappers (the same rules and errors as the main referee's functions).
+ * Raw jsonb out (mapped in logic/guest-referee.js); the session token goes with every call.
+ */
+export function createGuestRefereeApi(config, fetcher) {
+  const call = (fn, body) => rpcAnon(config, fn, body, fetcher);
+  const tk = (token) => ({ p_token: token });
+  return {
+    demo: false,
+    preview: (code) => call('guest_referee_preview', { p_link: code }),
+    enter: (code, pin, name) => call('guest_referee_enter', { p_link: code, p_pin: pin, p_name: name }),
+    sheet: (token) => call('guest_referee_sheet', tk(token)),
+    setPeriod: (token, step) => call('guest_referee_set_period', { ...tk(token), p_phase: step.phase, p_period: step.period ?? null }),
+    addEvent: (token, draft) => call('guest_referee_add_event', { ...tk(token), ...ref.eventParams(draft) }),
+    updateEvent: (token, eventId, draft) => call('guest_referee_update_event', { ...tk(token), p_event: eventId, ...ref.eventParams(draft) }),
+    deleteEvent: (token, eventId) => call('guest_referee_delete_event', { ...tk(token), p_event: eventId }),
+    addGuest: (token, side, name, number) => call('guest_referee_add_guest', { ...tk(token), p_side: side, p_name: name, p_shirt_number: number ?? null }),
+    deleteGuest: (token, guestId) => call('guest_referee_delete_guest', { ...tk(token), p_guest: guestId }),
+    setMvp: (token, person) => call('guest_referee_set_mvp', { ...tk(token), p_kind: person?.kind ?? null, p_person: person?.id ?? null }),
+    setPenalties: (token, home, away) => call('guest_referee_set_penalties', { ...tk(token), p_home: home, p_away: away }),
+  };
+}
+
+/**
+ * One RPC with the anon key and no session, as a plain PostgREST call (no supabase-js, no auth: pages opened from
+ * WhatsApp open fast, signed in or not). The raw JSON or null (an empty answer, a void function); a failure throws a
+ * classified BackendError whose detail is the RPC's message.
+ */
+export async function rpcAnon(config, fn, body, fetcher = (...a) => fetch(...a)) {
   let res;
   try {
-    res = await fetcher(`${String(config.supabaseUrl).replace(/\/$/, '')}/rest/v1/rpc/public_league`, {
+    res = await fetcher(`${String(config.supabaseUrl).replace(/\/$/, '')}/rest/v1/rpc/${fn}`, {
       method: 'POST',
       headers: { apikey: config.supabaseAnonKey, Authorization: `Bearer ${config.supabaseAnonKey}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ p_code: code }),
+      body: JSON.stringify(body),
       cache: 'no-store',
     });
   } catch (e) { throw new BackendError('network', e); }

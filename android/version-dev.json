@@ -1,0 +1,7 @@
+{
+  "versionCode": 34,
+  "versionName": "0.0.33",
+  "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub-dev.apk",
+  "mandatory": false,
+  "notes": "Árbitro sustituto con código, el acta dice quién arbitró, enlace público de la liga y gestión del equipo desde la web."
+}

@@ -132,6 +132,28 @@ export function futsalStatus(a, ab, now) {
 
 export function clockNow(r, now) { return R.clockText(R.elapsedSeconds(r, now)); }
 
+/** «Ana», «Ana y Luis», «Ana, Luis y Pepe». */
+export function namesText(names) {
+  if (names.length <= 1) return names[0] ?? '';
+  return t('report_names_and', names.slice(0, -1).join(', '), names[names.length - 1]);
+}
+
+const authorLabel = (a) => (a.kind === 'guest' ? t('web_gr_guest_name', a.name) : a.name);
+
+/**
+ * The acta's referee line (R.refereeCredits): «Árbitro: Javier Ortega · 1ª parte: Luis (invitado) · 2ª parte: Pepe QA
+ * (invitado) · Arbitra ahora: Pepe QA (invitado)»; '' when there is nobody to name.
+ */
+export function refereeCreditsText(c) {
+  return [
+    c.assigned ? t('report_referee', c.assigned) : '',
+    c.refereed.length ? t('report_refereed_by', namesText(c.refereed.map(authorLabel))) : '',
+    ...c.parts.map((x) => (c.quarters ? `${t(`live_phase_quarter_${x.part}`)}: ${namesText(x.authors.map(authorLabel))}`
+      : t('report_referee_part', x.part, namesText(x.authors.map(authorLabel))))),
+    c.now ? t('report_refereeing_now', authorLabel(c.now)) : '',
+  ].filter(Boolean).join(' · ');
+}
+
 /** The whole report screen for [a] = { fixture, report, events, roster, mvp, failed, stale }. */
 export function actaBody(a, now = Date.now()) {
   const { fixture: f, report: r } = a;
@@ -148,7 +170,8 @@ export function actaBody(a, now = Date.now()) {
     </section>`;
   const note = !ab.sidesKnown ? t('report_sides_unknown') : ab.assistant ? t('report_assistant_note') : ab.validated ? t('report_locked')
     : !ab.started && ab.editing ? t('report_not_started_note') : ab.started ? t('report_official_note') : '';
-  const status = `<div class="r-status">${ab.started ? statusTag(r.phase, r.status) : ''}${r.refereeName ? `<small>${esc(t('report_referee', r.refereeName))}</small>` : ''}</div>
+  const credits = refereeCreditsText(R.refereeCredits(a, a.me));
+  const status = `<div class="r-status">${ab.started ? statusTag(r.phase, r.status) : ''}${credits ? `<small class="r-credits">${esc(credits)}</small>` : ''}</div>
     ${note ? `<p class="note">${esc(note)}</p>` : ''}${ab.futsal && ab.editing ? `<p class="note">${esc(t('futsal_report_note'))}</p>` : ''}`;
   const offline = a.failed ? `<div class="offline" role="alert"><p>${esc(t('web_ref_offline'))}</p>
       <button type="button" class="btn small" data-act="acta-retry">${esc(t('web_retry'))}</button></div>` : '';
@@ -171,13 +194,13 @@ export function actaBody(a, now = Date.now()) {
   const lines = R.ordered(a.events).map((e) => {
     const min = R.formatMinute(e.minute, e.added);
     const dbl = e.kind === 'foul' && ab.foulNumber(e) > R.WARNING_FOULS ? `<span class="tl-double">${esc(t('futsal_double_penalty'))}</span>` : '';
-    const inner = `<span class="tl-min">${min ? `${esc(min)}′` : ''}</span>${marker(e.kind)}<span class="tl-text"><span>${esc(eventText(e))}</span>${dbl}<small>${esc(sideName(sideById(e.side)))}</small></span>`;
+    const inner = `<span class="tl-min">${min ? `${esc(min)}′` : ''}</span>${marker(e.kind)}<span class="tl-text"><span>${esc(eventText(e))}</span>${dbl}<small>${esc([sideName(sideById(e.side)), e.guestName ? t('web_gr_guest_name', e.guestName) : ''].filter(Boolean).join(' · '))}</small></span>`;
     return `<li>${ab.canWriteLines ? `<button type="button" class="tl-row" data-act="acta-edit" data-id="${attr(e.id)}">${inner}${ICON.chevron}</button>` : `<div class="tl-row">${inner}</div>`}</li>`;
   }).join('');
   const timeline = `<section class="card"><p class="label">${esc(t('live_events'))}</p>
       ${a.events.length ? (ab.canWriteLines ? `<p class="note">${esc(t('report_edit_hint'))}</p>` : '') : `<p class="muted">${esc(t('live_no_events'))}</p>`}
       ${lines ? `<ul class="tl">${lines}</ul>` : ''}</section>`;
-  return `${caption ? `<p class="caption">${f.leagueName ? leagueLogo(f.logoPath, 16) : ''}${esc(caption)}</p>` : ''}${board}${status}${offline}${stale}${whistle}${controls}${ab.sidesKnown ? sanctionedCard(a) : ''}${mvpCard}${timeline}${guestsCard(a, ab)}`;
+  return `${caption ? `<p class="caption">${f.leagueName ? leagueLogo(f.logoPath, 16) : ''}${esc(caption)}</p>` : ''}${board}${status}${offline}${stale}${whistle}${penaltiesCard(a, ab)}${controls}${ab.sidesKnown ? sanctionedCard(a) : ''}${mvpCard}${timeline}${guestsCard(a, ab)}`;
 }
 
 /**
@@ -291,6 +314,34 @@ export function guestForm(a, d) {
     ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
     <div class="row end sheet-actions"><button type="button" class="btn" data-close>${esc(t('dialog_cancel'))}</button>
       <button class="btn primary" data-save ${ok ? '' : 'disabled'}>${esc(d.busy ? t('web_loading') : t(d.offline ? 'web_retry' : 'report_add'))}</button></div>
+  </form>`;
+}
+
+/**
+ * «Penaltis» (Android's PenaltiesCard): at full time of a level knockout, «Apuntar penaltis»; once written the
+ * shoot-out and «Cambiar penaltis» while the report can be written. Nothing when the report has no tie ([a.tie]).
+ */
+export function penaltiesCard(a, ab) {
+  const step = R.penaltiesStep(a.report.phase, a.tie);
+  if (step === 'none') return '';
+  const done = step === 'done';
+  return `<section class="card"><p class="label">${esc(t('penalties_title'))}</p>
+    ${done ? `<p><b>${esc(t('penalties_score', `${a.tie.penaltiesHome}–${a.tie.penaltiesAway}`))}</b></p>` : `<p>${esc(t('penalties_report_ask'))}</p>`}
+    ${ab.editing ? `<button type="button" class="btn ${done ? '' : 'primary'} block" data-act="acta-pens">${esc(t(done ? 'penalties_change' : 'penalties_add'))}</button>` : ''}</section>`;
+}
+
+/** «Tanda de penaltis»: one number per side (0–99, different). */
+export function penaltiesForm(a, d) {
+  const f = a.fixture;
+  const row = (s, name, value) => `<label class="field pens-row"><span class="ctl-team">${sideCrest(s, 24)}<b>${requiredLabel(s.name)}</b></span>
+      <input name="${name}" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" required aria-required="true" value="${attr(value)}"></label>`;
+  return `<form method="dialog" novalidate>
+    <h2 class="h">${esc(t('penalties_dialog_title'))}</h2>
+    ${row(f.home, 'home', d.home)}${row(f.away, 'away', d.away)}
+    ${requiredNote()}
+    ${d.error ? `<p class="error" role="alert">${esc(d.error)}</p>` : ''}
+    <div class="row end sheet-actions"><button type="button" class="btn" data-close>${esc(t('dialog_cancel'))}</button>
+      <button class="btn primary" ${d.busy ? 'disabled' : ''}>${esc(d.busy ? t('web_loading') : t('dialog_save'))}</button></div>
   </form>`;
 }
 

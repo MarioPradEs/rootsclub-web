@@ -684,7 +684,7 @@ function demoVotes({ now, zone, clock, offline, players: rows }) {
 }
 
 /** set_league_report_period's check of a step against the match's periods; null when out of turn. */
-function perStep(step, setup) {
+export function perStep(step, setup) {
   const n = setup.count, half = n / 2;
   const p = step.phase === 'ready' ? 1 : step.phase === 'final' ? n : step.period;
   const ok = p >= 1 && p <= n && !(step.phase === 'first_half' && p > half) && !(step.phase === 'second_half' && p <= half) && !(step.phase === 'half_time' && p >= n);

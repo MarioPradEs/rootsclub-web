@@ -288,6 +288,39 @@ export function checkGuest(name, numberText) {
 /** The lines that go with a guest when he is removed (delete_league_match_guest: his own lines; he is only taken off as assist). */
 export const guestLines = (events, guestId) => events.filter((e) => e.person?.kind === 'guest' && e.person.id === guestId);
 
+// ---------- Penalties (0044) ----------
+
+export const MAX_PENALTIES = 99;
+
+/** `league_fixture_tie` (0044): the fixture's knockout tie as its referee may read it; null when not readable. */
+export function fixtureTie(row) {
+  if (!row || typeof row !== 'object') return null;
+  const int = (x) => (x == null || x === '' || !Number.isFinite(Number(x)) ? null : Math.trunc(Number(x)));
+  return {
+    knockout: !!row.knockout, leg: int(row.leg), legs: int(row.legs) ?? 1, needsPenalties: !!row.needs_penalties,
+    aggregateHome: int(row.aggregate_home), aggregateAway: int(row.aggregate_away),
+    penaltiesHome: int(row.penalties_home), penaltiesAway: int(row.penalties_away),
+  };
+}
+
+/**
+ * ReportPenalties.step: at full time of a knockout match 'ask' when it decides a level tie and has no shoot-out yet,
+ * 'done' once written; 'none' before full time, outside a knockout or when not level.
+ */
+export function penaltiesStep(phase, tie) {
+  if (!tie || !tie.knockout || phase !== 'final') return 'none';
+  if (tie.penaltiesHome != null && tie.penaltiesAway != null) return 'done';
+  return tie.needsPenalties ? 'ask' : 'none';
+}
+
+/** What set_league_penalties accepts from the referee: both 0–99 and different. { home, away } or null. */
+export function checkPenalties(homeText, awayText) {
+  const read = (x) => (/^\d{1,2}$/.test(String(x ?? '').trim()) ? Number(String(x).trim()) : null);
+  const home = read(homeText), away = read(awayText);
+  if (home == null || away == null || home > MAX_PENALTIES || away > MAX_PENALTIES || home === away) return null;
+  return { home, away };
+}
+
 // ---------- The report as a screen reads it ----------
 
 /** What the screen may do with [a] = { fixture, report, events, roster }. */
@@ -403,7 +436,7 @@ export function event(row) {
     id: row.event_id, side: row.league_team_id, kind: row.kind, minute: row.minute ?? null, added: row.added ?? 0,
     person: ref(row.player_id, row.league_player_id, row.guest_id, row.name, row.shirt_number),
     assist: ref(row.assist_player_id, row.assist_league_player_id, row.assist_guest_id, row.assist_name, row.assist_shirt_number),
-    createdAt: instant(row.created_at),
+    createdAt: instant(row.created_at), author: lineAuthor(row),
   };
 }
 
@@ -420,5 +453,77 @@ export function eventParams(draft) {
     p_side: draft.side, p_kind: draft.kind, p_minute: draft.minute, p_added: draft.added ?? 0,
     p_player: id(draft.person, 'player'), p_league_player: id(draft.person, 'league_player'), p_guest: id(draft.person, 'guest'),
     p_assist_player: id(draft.assist, 'player'), p_assist_league_player: id(draft.assist, 'league_player'), p_assist_guest: id(draft.assist, 'guest'),
+  };
+}
+
+/**
+ * Who wrote a line (0069 `author` / `author_name`; 0067 `guest_name` as a fallback): { kind: 'guest' | 'referee' |
+ * 'organizer', name } or null when unknown (a deleted account, an older server). RefereeCredits.author on Android.
+ */
+export function lineAuthor(row) {
+  const name = String(row?.author_name ?? '').trim();
+  if ((row?.author === 'guest' || row?.author === 'referee') && name) return { kind: row.author, name };
+  if (row?.author === 'organizer') return { kind: 'organizer', name: '' };
+  const guest = String(row?.guest_name ?? '').trim();
+  return !row?.author && guest ? { kind: 'guest', name: guest } : null;
+}
+
+/** The part (1…count) a line belongs to by its minute: 20′ of a 2 × 20 is the 1st, 21′ the 2nd; null without minute. */
+export function partOf(minute, p = DEFAULT_PERIODS) {
+  if (minute == null || !(p?.minutes > 0)) return null;
+  return Math.min(Math.max(Math.ceil(minute / p.minutes), 1), Math.max(p.count, 1));
+}
+
+const SPACES = /[\s\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+/g;
+const sameAuthor = (a, b) => a.kind === b.kind && a.name === b.name;
+const authorsKey = (list) => list.map((a) => `${a.kind}:${a.name}`).join('|');
+
+/**
+ * Who really refereed the match (Mario, 2026-12-18; RefereeCredits.of on Android): the assigned referee stays, and
+ * whoever wrote lines shows too. { assigned: name | '', refereed: [author] («Arbitró: …», one group for the whole
+ * match), parts: [{ part, authors }] («1ª parte: …», only when the halves had different referees), now: author | null
+ * («Arbitra ahora: …» while the match is on: [me] on the guest's own page, else whoever wrote the line latest in match
+ * time) }.
+ * Lines without a known author and the organiser's (his corrections) are left out. Nothing beyond «Árbitro: …» when only the assigned referee wrote.
+ */
+export function refereeCredits(acta, me = null) {
+  const r = acta.report;
+  const p = r.periods ?? DEFAULT_PERIODS;
+  const assigned = String(r.refereeName ?? '').trim();
+  // A guest later made the league referee («Añadir a Marcos…») has the assigned referee's name: he is that referee,
+  // named once (case and spaces ignored, as link_guest_referee's same-name rule; the same SPACES as Android's). A
+  // different guest with exactly the same name cannot be told apart from the names alone.
+  const key = (n) => String(n ?? '').replace(SPACES, ' ').trim().toLowerCase();
+  const isAssigned = (a) => a.kind === 'referee' && !!assigned && key(a.name) === key(assigned);
+  const asAssigned = (a) => (assigned && a.kind === 'guest' && key(a.name) === key(assigned) ? { kind: 'referee', name: assigned } : a);
+  // The organiser's lines are corrections, not refereeing (Mario, 2026-12-18): never credited.
+  const lines = (acta.events ?? []).filter((e) => e.author && e.author.kind !== 'organizer').map((e) => ({ ...e, author: asAssigned(e.author) }))
+    .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+  const add = (list, a) => { if (!list.some((x) => sameAuthor(x, a))) list.push(a); };
+  const all = [];
+  const byPart = new Map();
+  for (const e of lines) {
+    add(all, e.author);
+    const k = partOf(e.minute, p);
+    if (k != null) { if (!byPart.has(k)) byPart.set(k, []); add(byPart.get(k), e.author); }
+  }
+  const live = r.phase === 'first_half' || r.phase === 'half_time' || r.phase === 'second_half';
+  const meName = String(me ?? '').trim();
+  // «Now» by the match minute (Mario, 2026-12-18): a late correction of an earlier minute does not take it; the same
+  // minute: the line written last; lines without a minute only when no line has one.
+  const timed = lines.filter((e) => e.minute != null);
+  const latest = (timed.length ? timed : lines).reduce((best, e) => (!best || (e.minute ?? 0) > (best.minute ?? 0)
+    || ((e.minute ?? 0) === (best.minute ?? 0) && (e.added ?? 0) >= (best.added ?? 0)) ? e : best), null);
+  const current = !live ? null : meName ? asAssigned({ kind: 'guest', name: meName }) : latest?.author ?? null;
+  const onlyAssigned = all.every(isAssigned);
+  const parts = [...byPart.entries()].sort((a, b) => a[0] - b[0]).map(([part, authors]) => ({ part, authors }));
+  const split = !onlyAssigned && parts.length > 1 && new Set(parts.map((x) => authorsKey(x.authors))).size > 1;
+  const nowAlone = current && all.length === 1 && sameAuthor(all[0], current);
+  return {
+    assigned,
+    refereed: onlyAssigned || split || nowAlone ? [] : all,
+    parts: split ? parts : [],
+    now: current && !(onlyAssigned && isAssigned(current)) ? current : null,
+    quarters: p.count === 4,
   };
 }
