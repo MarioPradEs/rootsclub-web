@@ -101,12 +101,26 @@ export function days(rows, rivals, seasonId, zone) {
 const MAPS = /^https:\/\/((www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?\/maps|maps\.google\.[a-z]{2,3}(\.[a-z]{2})?|maps\.app\.goo\.gl|goo\.gl\/maps|maps\.apple\.com)([/?#][^\s]*)?$/;
 export const isValidMapsUrl = (url) => typeof url === 'string' && url.length <= 500 && MAPS.test(url);
 
-/** Where a day is played (PlaceRules.resolve): the day's own place wins; else trainings and home days at the club ground, away at the rival's. */
-export function where(d, t) {
-  if (d.place.trim()) return { ground: d.place, address: d.placeAddress, url: d.placeUrl };
+/** The ground a day plays at before its own override: trainings and home days at the club ground, away at the rival's. */
+function defaultWhere(d, t) {
   if (d.kind === 'training' || d.homeAway === 'home') return { ground: t?.ground ?? '', address: t?.groundAddress ?? '', url: t?.groundUrl ?? null };
   if (d.homeAway === 'away' && d.rivalGround) return { ground: d.rivalGround.ground, address: d.rivalGround.address, url: d.rivalGround.url };
   return { ground: '', address: '', url: null };
+}
+
+const PLACE_SPACES = /[\s\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+/g;
+const placeKey = (s) => (s ?? '').replace(PLACE_SPACES, ' ').trim().toLowerCase();
+
+/**
+ * Where a day is played (PlaceRules.resolve): the day's own place wins, except when it only repeats the default
+ * ground's name with no address and no link (days imported from Friendly): then the default ground, with its link.
+ */
+export function where(d, t) {
+  const def = defaultWhere(d, t);
+  if (!d.place.trim()) return def;
+  const onlyName = !(d.placeAddress ?? '').trim() && !(d.placeUrl ?? '').trim();
+  if (onlyName && placeKey(def.ground) && placeKey(d.place) === placeKey(def.ground)) return def;
+  return { ground: d.place, address: d.placeAddress, url: d.placeUrl };
 }
 
 /** What «Cómo llegar» opens (PlaceRules.directionsUrl): the maps link, else a maps search for the address or the name; null = nothing. */

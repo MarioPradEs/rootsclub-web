@@ -84,6 +84,17 @@ export function versus(d, team) {
   return d.homeAway === 'away' ? t('match_versus', rival, team.name) : t('match_versus', team.name, rival);
 }
 
+/**
+ * The line under a day in the Calendario (DaySubtitle): what it is and its kick-off, «Hora por confirmar» while a
+ * scheduled day has no time, and «motivo · nueva fecha por confirmar» for a postponed day (its tag says «Aplazado»).
+ */
+export function daySub(d) {
+  const kind = d.kind === 'training' ? '' : kindLabel(d.kind);
+  if (d.status === 'postponed') return [kind, (d.statusReason ?? '').trim(), t('calendar_new_date_tbd')].filter(Boolean).join(' · ');
+  const time = d.startsAt ? (d.kind !== 'training' ? shortTime(d.startsAt) : '') : (d.status === 'scheduled' ? t('calendar_time_tbd') : '');
+  return [kind, time, d.homeAway === 'away' ? t('calendar_away') : ''].filter(Boolean).join(' · ');
+}
+
 /** "20:30 (estar 19:45)". */
 export function timeLine(d) {
   if (!d.startsAt) return '';

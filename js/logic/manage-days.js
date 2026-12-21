@@ -70,7 +70,7 @@ export function deadlineChoice(replyBy, date) {
 /** A new day (DayForm.new): tomorrow, a training at 20:30. */
 export function newForm(today) {
   return {
-    id: null, kind: 'training', date: addDays(today, 1), startsAt: '20:30:00', meetAt: null, place: '', placeAddress: '', placeUrl: '',
+    id: null, kind: 'training', date: addDays(today, 1), startsAt: '20:30:00', meetAt: null, timeTbd: false, place: '', placeAddress: '', placeUrl: '',
     rivalId: null, rivalName: '', matchday: '', homeAway: 'home', replyBy: null, notes: '', leagueDay: false,
   };
 }
@@ -79,6 +79,8 @@ export function newForm(today) {
 export function formOf(day) {
   return {
     id: day.id, kind: day.kind, date: day.date, startsAt: day.startsAt ?? '20:30:00', meetAt: day.meetAt ?? null,
+    // «Hora por confirmar»: a day of the team's own with no kick-off (the league sets a league day's time).
+    timeTbd: !day.leagueFixtureId && !day.startsAt,
     place: day.place ?? '', placeAddress: day.placeAddress ?? '', placeUrl: day.placeUrl ?? '',
     rivalId: day.rivalId ?? null, rivalName: day.rivalId ? '' : (day.rivalName ?? ''),
     matchday: day.matchday != null ? String(day.matchday) : '', homeAway: day.homeAway ?? 'home', replyBy: day.replyBy ?? null,
@@ -111,6 +113,15 @@ export function setDate(f, date) {
   return { ...f, date, replyBy: `${addDays(f.replyBy.slice(0, 10), shift)}${f.replyBy.slice(10, 19)}` };
 }
 
+/** DayEditViewModel.setTimeTbd: the day is saved with no kick-off (and no meeting time). */
+export const setTimeTbd = (f, on) => ({ ...f, timeTbd: !!on });
+
+/** DayEditViewModel.setStart: picking a time also takes the day off «Hora por confirmar». */
+export const setStart = (f, hhmm) => (hhmm ? { ...f, startsAt: timeText(hhmm), timeTbd: false } : { ...f, startsAt: '' });
+
+/** The kick-off the form saves: null while it is to be confirmed. */
+export const startOf = (f) => (f.timeTbd ? null : (f.startsAt || null));
+
 /** «Otro equipo» is for friendlies and tournaments only; a league rival comes from the list. */
 export const canTypeRival = (kind) => kind === 'friendly' || kind === 'tournament';
 
@@ -121,13 +132,14 @@ export const canTypeRival = (kind) => kind === 'friendly' || kind === 'tournamen
 export function checkDay(f) {
   if (!f.leagueDay) {
     if (!f.date) return 'web_md_error_date';
-    if (!f.startsAt) return 'web_time_error';
+    if (!f.timeTbd && !f.startsAt) return 'web_time_error';
     const typed = f.kind !== 'league_match' && canTypeRival(f.kind) && f.rivalName.trim() !== '';
     if (isMatch(f.kind) && !f.rivalId && !typed) return 'manage_error_missing_rival';
     if (f.kind === 'league_match' && !(Number.parseInt(f.matchday, 10) >= 1)) return 'manage_error_missing_matchday';
   }
-  if (f.startsAt && f.meetAt && isMatch(f.kind) && f.meetAt > f.startsAt) return 'manage_error_meet_after_start';
-  if (f.replyBy && f.replyBy.slice(0, 19) > `${f.date}T${f.startsAt ?? '23:59:59.999'}`) return 'manage_error_reply_by';
+  const start = f.leagueDay ? f.startsAt : startOf(f);
+  if (start && f.meetAt && isMatch(f.kind) && f.meetAt > start) return 'manage_error_meet_after_start';
+  if (f.replyBy && f.replyBy.slice(0, 19) > `${f.date}T${start ?? '23:59:59.999'}`) return 'manage_error_reply_by';
   if (!f.leagueDay && f.place.trim() && f.placeUrl.trim() && !isValidMapsUrl(f.placeUrl.trim())) return 'place_error_maps';
   return null;
 }
@@ -145,8 +157,8 @@ export function dayWrite(f, zone) {
   return {
     kind: f.kind,
     date: f.date,
-    starts_at: timeText(f.startsAt),
-    meet_at: match ? timeText(f.meetAt) : null,
+    starts_at: timeText(startOf(f)),
+    meet_at: match && !f.timeTbd ? timeText(f.meetAt) : null,
     place,
     // The address and link only go with a ground name of the day's own.
     place_address: place ? f.placeAddress.trim().slice(0, MAX_ADDRESS) : '',
@@ -165,7 +177,7 @@ export const dayInsert = (f, teamId, zone) => ({ ...dayWrite(f, zone), team_id: 
 
 /** «¿Borro las respuestas?»: a scheduled day whose date or kick-off moved (DayEditViewModel.save). */
 export const moved = (original, f) => !!original && original.status === 'scheduled' && !f.leagueDay
-  && (original.date !== f.date || (original.startsAt ?? null) !== (f.startsAt ?? null));
+  && (original.date !== f.date || (original.startsAt ?? null) !== startOf(f));
 
 // ---------- Call-up ----------
 

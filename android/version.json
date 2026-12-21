@@ -1,7 +1,7 @@
 {
-  "versionCode": 34,
-  "versionName": "0.0.33",
+  "versionCode": 35,
+  "versionName": "0.0.34",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub.apk",
   "mandatory": false,
-  "notes": "Árbitro sustituto con código, el acta dice quién arbitró, enlace público de la liga y gestión del equipo desde la web."
+  "notes": "Hora por confirmar en los días, «nueva fecha por confirmar» en los aplazados, y vuelven la dirección y el Maps de los campos en los partidos."
 }

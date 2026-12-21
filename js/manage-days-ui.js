@@ -174,9 +174,10 @@ function formBody() {
     </section>` : '';
   const when = `<section class="card"><div class="md-two">
       ${f.leagueDay ? '' : field(t('day_date'), `<input type="date" data-f="date" value="${attr(f.date)}" required ${dis}>`, { req: true })}
-      ${f.leagueDay ? '' : field(t('day_time'), `<input type="time" data-f="startsAt" value="${attr(shortTime(f.startsAt))}" required ${dis}>`, { req: true })}
-      ${match ? field(t('day_meet'), `<input type="time" data-f="meetAt" value="${attr(shortTime(f.meetAt))}" ${dis}>`, { hint: f.meetAt ? '' : t('day_meet_none') }) : ''}
+      ${f.leagueDay ? '' : field(t('day_time'), `<input type="time" data-f="startsAt" value="${attr(f.timeTbd ? '' : shortTime(f.startsAt))}" ${f.timeTbd ? '' : 'required'} ${dis}>`, { req: !f.timeTbd, hint: f.timeTbd ? t('day_time_tbd_value') : '' })}
+      ${match && !(f.timeTbd && !f.leagueDay) ? field(t('day_meet'), `<input type="time" data-f="meetAt" value="${attr(shortTime(f.meetAt))}" ${dis}>`, { hint: f.meetAt ? '' : t('day_meet_none') }) : ''}
       </div>
+      ${f.leagueDay ? '' : `<label class="check"><input type="checkbox" data-f="timeTbd" ${f.timeTbd ? 'checked' : ''} ${dis}><span>${esc(t('day_time_tbd'))}<small class="muted"> · ${esc(t('day_time_tbd_hint'))}</small></span></label>`}
       <p class="label">${esc(t('day_reply_by'))}</p>${deadlineChips(f)}</section>`;
   const place = f.leagueDay ? '' : `<section class="card">
       ${field(t('day_place'), `<input type="text" data-f="place" maxlength="${MD.MAX_NAME}" value="${attr(f.place)}" placeholder="${attr(def.ground ? t('day_place_default', def.ground) : t('day_place_none'))}" ${dis}>`)}
@@ -202,7 +203,19 @@ function onField(el) {
   const f = M.form;
   if (!f) return;
   if (k === 'date') { M.form = MD.setDate(f, v); repaintChips(); return; }
-  if (k === 'startsAt' || k === 'meetAt') { M.form = { ...f, [k]: v ? timeText(v) : (k === 'meetAt' ? null : '') }; return; }
+  if (k === 'timeTbd') { M.form = MD.setTimeTbd(f, el.checked); repaintForm(); return; }
+  if (k === 'startsAt') {
+    // A time typed while «Hora por confirmar» is ticked unticks it: the box now, the rest of the form once the
+    // time is done (on change), so the time field keeps its focus while it is being typed.
+    M.form = MD.setStart(f, v);
+    if (f.timeTbd && M.form.timeTbd === false) {
+      const box = document.querySelector('[data-f="timeTbd"]');
+      if (box) box.checked = false;
+      M.repaintOnChange = true;
+    }
+    return;
+  }
+  if (k === 'meetAt') { M.form = { ...f, meetAt: v ? timeText(v) : null }; return; }
   if (k === 'rivalId') { M.form = { ...f, rivalId: v || null, rivalName: v ? '' : f.rivalName }; repaintForm(); return; }
   if (k === 'rivalName') { M.form = { ...f, rivalName: v, rivalId: v.trim() ? null : f.rivalId }; const sel = document.querySelector('[data-f="rivalId"]'); if (sel && v.trim()) sel.value = ''; return; }
   if (k === 'matchday') { M.form = { ...f, matchday: v.replace(/\D/g, '').slice(0, 2) }; return; }
@@ -228,7 +241,7 @@ async function onSave() {
     try { answered = Object.keys((await backend().dayDetail(ctx, f.id))?.replies ?? {}).length; } catch { answered = 0; }
     if (answered > 0) {
       const v = await choose({
-        title: t('day_clear_replies_title', `${shortDate(f.date)} · ${shortTime(f.startsAt)}`),
+        title: t('day_clear_replies_title', `${shortDate(f.date)} · ${MD.startOf(f) ? shortTime(MD.startOf(f)) : t('calendar_time_tbd')}`),
         body: tp('day_clear_replies_text', answered),
         buttons: [{ value: 'clear', label: t('day_clear_replies_confirm'), primary: true }, { value: 'keep', label: t('day_clear_replies_keep') }],
       });
@@ -250,7 +263,7 @@ async function onSave() {
   if (moved) {
     // Friendly's «Cambio de fecha» for the team group (WhatsApp, the team's language).
     const team = await backend().manageTeam(ctx.team.id).catch(() => ({ locale: 'es' }));
-    const text = MD.movedMessage(ctx.team, { ...M.original, date: f.date, startsAt: f.startsAt }, clear, MD.teamLang(team.locale));
+    const text = MD.movedMessage(ctx.team, { ...M.original, date: f.date, startsAt: MD.startOf(f) }, clear, MD.teamLang(team.locale));
     await choose({ title: t('web_md_moved_title'), body: t('web_md_moved_body'), buttons: [
       { value: 'wa', label: t('web_md_send_whatsapp'), primary: true, href: MD.whatsAppUrl(text) }, { value: 'no', label: t('web_md_not_now') }] });
   }
@@ -487,6 +500,7 @@ export function install(root, deps) {
   root.addEventListener('input', (e) => { if (e.target.dataset?.f && M.form) onField(e.target); });
   root.addEventListener('change', (e) => {
     if (e.target.dataset?.f === 'rivalId' || e.target.dataset?.f === 'date') onField(e.target);
+    if (e.target.dataset?.f === 'startsAt' && M.repaintOnChange) { M.repaintOnChange = false; repaintForm(); }
     if (e.target.dataset?.mdPick !== undefined) onPick(e.target);
     if (e.target.dataset?.mdKit !== undefined) onKit(e.target);
   });

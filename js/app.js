@@ -30,7 +30,7 @@ import * as MDUI from './manage-days-ui.js';
 import { myAccess } from './logic/perms.js';
 import { WEB_VERSION, updateDue, bannerState, shouldReload } from './logic/version.js';
 import {
-  esc, attr, ICON, shield, rivalShield, kindLabel, dayTitle, versus, timeLine, statusTag, replyPill, replyButtons,
+  esc, attr, ICON, shield, rivalShield, kindLabel, daySub, dayTitle, versus, timeLine, statusTag, replyPill, replyButtons,
   dateBadge, longDate, shortDate, topBar, empty, loading, requiredLabel, requiredNote,
 } from './ui.js';
 
@@ -191,8 +191,7 @@ function vsCrests(d, us, size = 22) {
 
 function dayCard(d, { teamId, reply, calledUp, now, playerId, frozen, withButtons = true, team = null, us = null }) {
   const st = R.replyState(d, { now, playerId, calledUp, frozen });
-  const sub = [d.kind === 'training' ? '' : kindLabel(d.kind), d.kind !== 'training' && d.startsAt ? shortTime(d.startsAt) : '', d.homeAway === 'away' ? t('calendar_away') : '']
-    .filter(Boolean).join(' · ');
+  const sub = daySub(d);
   const deadline = d.replyBy && st.show ? `<p class="deadline ${st.open ? '' : 'passed'}">${ICON.clock}${esc(st.open
     ? t('home_reply_by', shortDate(d.replyBy.slice(0, 10)), shortTime(d.replyBy.slice(11))) : t('home_reply_by_passed'))}</p>` : '';
   return `<article class="day-card">
