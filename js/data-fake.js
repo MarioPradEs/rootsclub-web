@@ -94,7 +94,7 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
   const teamOf = (id) => { const r = teams.find((x) => x.id === id); return r ? map.team(r, seasons.find((s) => s.team_id === id && s.is_active)?.name ?? '') : null; };
   const emit = () => listeners.forEach((cb) => cb(user));
   // «Gestión» (members, roster, invite, days, call-ups, attendance): data-fake-manage.js; ?role=… tries another role in CD Roots.
-  const manage = demoManage({ teams, me: ME.id, role, days, callups, players, rivals, kits, offline, d, later, dayRow: day, getReplies: () => replies, setReplies: (v) => { replies = v; } });
+  const manage = demoManage({ teams, me: ME.id, role, days, callups, players, rivals, kits, offline, d, later, dayRow: day, getReplies: () => replies, setReplies: (v) => { replies = v; }, playerLeft: (id) => polls.dropBallots(id), clock });
 
   return {
     demo: true,
@@ -168,7 +168,8 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
     async teamContext(userId, teamId) {
       const m = members.find((x) => x.team_id === teamId && x.user_id === userId && x.status === 'active');
       if (!m) return null;
-      return { team: teamOf(teamId), seasonId: seasons.find((s) => s.team_id === teamId && s.is_active)?.id ?? null, playerId: m.player_id, frozen: null, kits: kitsOf(teamId) };
+      const onLeave = players.some((p) => p.id === m.player_id && p.is_active === false);
+      return { team: teamOf(teamId), seasonId: seasons.find((s) => s.team_id === teamId && s.is_active)?.id ?? null, playerId: m.player_id, onLeave, frozen: null, kits: kitsOf(teamId) };
     },
     async days(ctx) {
       const list = map.days(days.filter((x) => x.team_id === ctx.team.id), rivals, ctx.seasonId, ctx.team.timezone);
@@ -198,8 +199,10 @@ export function createFakeAdapter({ now = new Date(), signedOut = false, ageChec
       const mine = members.filter((m) => m.user_id === userId && m.status === 'active');
       return mine.map((m) => {
         const team = teamOf(m.team_id);
+        // On leave (0070): nothing to answer in that team.
+        const playerId = players.some((p) => p.id === m.player_id && p.is_active === false) ? null : m.player_id;
         return {
-          team, playerId: m.player_id, frozen: null,
+          team, playerId, frozen: null,
           days: map.days(days.filter((x) => x.team_id === m.team_id), rivals, null, ZONE).filter((x) => x.date >= today),
           calledUp: new Set(callups.filter((c) => c.player_id === m.player_id).map((c) => c.day_id)),
           replies: map.playerReplies(replies, m.player_id),
@@ -570,10 +573,13 @@ function demoVotes({ now, zone, clock, offline, players: rows }) {
   const today = zoned(now, zone).date;
   const ME = 'u-me';
   // The electorate: player users of t1 (u-me is p1), plus its staff (u-me is also the directiva).
-  const playerUsers = () => rows.filter((p) => p.team_id === 't1' && !p.is_staff).map((p, i) => ({ id: i === 0 ? ME : `u-${p.id}`, name: p.name }));
+  // On leave when the vote closed, or now while it is open (0071 player_leaves): not among the players.
+  const away = (p, closesAt) => (p.leaves ?? []).some((l) => l.left < closesAt && (l.back == null || l.back >= closesAt));
+  const playerUsers = (closesAt = Infinity) => rows.filter((p) => p.team_id === 't1' && !p.is_staff)
+    .map((p, i) => ({ id: i === 0 ? ME : `u-${p.id}`, name: p.name, away: away(p, closesAt) })).filter((u) => !u.away);
   const staffUsers = () => [{ id: ME, name: 'Sam Carter' }, { id: 'u-coach', name: 'Míster Roots' }, { id: 'u-treas', name: 'Ana Ruiz' }, { id: 'u-board', name: 'Elena Prieto' }];
-  const electorateOf = (v) => (v.audience === 'staff' ? staffUsers() : v.audience === 'players' ? playerUsers()
-    : [...playerUsers(), ...staffUsers().filter((s) => s.id !== ME)]);
+  const electorateOf = (v) => (v.audience === 'staff' ? staffUsers() : v.audience === 'players' ? playerUsers(v.closes_at)
+    : [...playerUsers(v.closes_at).filter((u) => u.id !== ME), ...staffUsers()]);
   // ballots: user id → 0-based choice, as vote_ballots.
   const ballots = (pairs) => new Map(pairs);
   const someone = (n, choices) => playerUsers().slice(1, n + 1).map((u, i) => [u.id, choices[i % choices.length]]);
@@ -600,6 +606,11 @@ function demoVotes({ now, zone, clock, offline, players: rows }) {
   const teamName = { t1: 'CD Roots' };
   const voteOf = (id) => votes.find((v) => v.id === id);
   const isOpen = (v) => v.closes_at > clock();
+  // players_leave_votes (0071): leaving and coming back take his ballots out of the open votes the leave keeps him out of.
+  const dropBallots = (playerId) => {
+    const user = rows.findIndex((p) => p.id === playerId) === 0 ? ME : `u-${playerId}`;
+    for (const v of votes) if (isOpen(v) && !electorateOf(v).some((u) => u.id === user)) v.ballots.delete(user);
+  };
   const counted = (v) => { const ids = new Set(electorateOf(v).map((u) => u.id)); return [...v.ballots].filter(([u]) => ids.has(u)); };
 
   // League asks of «Liga Local» (league team lt1 = CD Roots, linked to t1; 14 teams).
@@ -616,6 +627,7 @@ function demoVotes({ now, zone, clock, offline, players: rows }) {
 
   return {
     write() { if (offline) throw refuse('TypeError: Failed to fetch', 'network'); },
+    dropBallots,
     /** votes_for('team', t1): counts only after voting, once closed, or for whoever manages it. */
     votesFor(teamId) {
       if (teamId !== 't1') return [];

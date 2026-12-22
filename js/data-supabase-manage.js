@@ -85,6 +85,11 @@ export function manageCalls({ sb, q, soft }) {
       }
     },
 
+    /** player_upcoming_callups (0070): 'squad' only; the server counts the days to come in the team's time. */
+    async upcomingCallups(ctx, playerId) {
+      return q(sb.rpc('player_upcoming_callups', { p_player: playerId }));
+    },
+
     /** The team's invite code as stored now. */
     async inviteCode(ctx) {
       const [row] = await q(sb.from('teams').select('invite_code').eq('id', ctx.team.id));

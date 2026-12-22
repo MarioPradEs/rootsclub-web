@@ -276,10 +276,13 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
       const seasons = await q(sb.from('seasons').select('id,team_id,name,is_active').eq('team_id', teamId));
       const kits = await q(sb.from('kits').select('id,team_id,name').eq('team_id', teamId));
       const season = map.activeSeason(seasons);
+      // On leave (0070): he keeps his account and history, but nothing to come asks him anything.
+      const me = mine.player_id ? (await q(sb.from('players').select('id,is_active').eq('id', mine.player_id)))[0] : null;
       return {
         team: map.team(teamRow, season?.name ?? ''),
         seasonId: season?.id ?? null,
         playerId: mine.player_id ?? null,
+        onLeave: me?.is_active === false,
         frozen: frozen.get(teamId) ?? null,
         kits: new Map(kits.map((k) => [k.id, k.name])),
       };
@@ -343,7 +346,10 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
       const from = zoned(new Date(Date.now() - 86400000), 'UTC').date; // a day back; each team's own today below
       const rows = await q(sb.from('days').select(DAY_COLS).in('team_id', ids).gte('date', from));
       const rivals = await q(sb.from('rivals').select(RIVAL_COLS).in('team_id', ids));
-      const players = mine.map((m) => m.player_id).filter(Boolean);
+      // On leave (0070): that team has nothing for me to answer.
+      const linked = mine.map((m) => m.player_id).filter(Boolean);
+      const away = new Set(linked.length ? (await q(sb.from('players').select('id').in('id', linked).eq('is_active', false))).map((p) => p.id) : []);
+      const players = linked.filter((id) => !away.has(id));
       const dayIds = rows.map((d) => d.id);
       const callups = players.length && dayIds.length ? await q(sb.from('callups').select('team_id,day_id,player_id').in('player_id', players).in('day_id', dayIds)) : [];
       const replies = players.length && dayIds.length ? await q(sb.from('day_replies').select('team_id,day_id,player_id,reply,arrival_time,reason,on_time').in('player_id', players).in('day_id', dayIds)) : [];
@@ -352,7 +358,7 @@ export async function createSupabaseAdapter(config, { importer = (u) => import(u
         const today = zoned(new Date(), team.timezone).date;
         return {
           team,
-          playerId: m.player_id ?? null,
+          playerId: away.has(m.player_id) ? null : m.player_id ?? null,
           frozen: frozen.get(m.team_id) ?? null,
           days: map.days(rows.filter((d) => d.team_id === m.team_id), rivals.filter((r) => r.team_id === m.team_id), null, team.timezone).filter((d) => d.date >= today),
           calledUp: new Set(callups.filter((c) => c.team_id === m.team_id && c.player_id === m.player_id).map((c) => c.day_id)),

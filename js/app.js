@@ -467,11 +467,13 @@ const PAGES = {
     if (token !== S.token) return null;
     const voting = V.pending(votes, V.asksFor(asks, ctx.team.id));
     const now = nowIn(ctx.team), today = now.slice(0, 10);
-    const base = { teamId: ctx.team.id, now, playerId: ctx.playerId, frozen: ctx.frozen, us: ctx.team };
+    // On leave (0070): R.replier is null, so nothing to come asks him anything.
+    const me = R.replier(ctx);
+    const base = { teamId: ctx.team.id, now, playerId: me, frozen: ctx.frozen, us: ctx.team };
     const card = (d) => dayCard(d, { ...base, reply: data.replies[d.id], calledUp: data.calledUp.has(d.id) });
     const opts = { replies: data.replies, calledUp: data.calledUp, today, now, reminderWeekday: ctx.team.reminderWeekday };
-    const todo = ctx.playerId && !ctx.frozen ? R.toAnswer(data.days, opts) : [];
-    const answered = ctx.playerId && !ctx.frozen ? R.answeredOpen(data.days, opts) : [];
+    const todo = me && !ctx.frozen ? R.toAnswer(data.days, opts) : [];
+    const answered = me && !ctx.frozen ? R.answeredOpen(data.days, opts) : [];
     const shownIds = new Set([...todo, ...answered].map((d) => d.id));
     const coming = R.upcoming(data.days, today).filter((d) => !shownIds.has(d.id));
     const showAll = route.params.get('all') === '1';
@@ -483,11 +485,12 @@ const PAGES = {
         ${vsCrests(next, ctx.team, 44)}
         <span class="h">${esc(versus(next, ctx.team))}</span>
         <span class="when">${esc(longDate(next.date))}${next.startsAt ? ` · ${esc(timeLine(next))}` : ''}</span>
-        ${ctx.playerId && next.callupConfirmed ? `<span class="called">${esc(data.calledUp.has(next.id) ? t('home_called_up') : t('home_not_called_up'))}</span>` : ''}
+        ${me && next.callupConfirmed ? `<span class="called">${esc(data.calledUp.has(next.id) ? t('home_called_up') : t('home_not_called_up'))}</span>` : ''}
       </a>` : '';
     const rest = showAll ? coming : coming.slice(0, 4);
     return teamShell(ctx, 'home', `
       ${!ctx.playerId ? `<p class="banner soft">${esc(t('web_no_player'))}</p>` : ''}
+      ${ctx.onLeave ? `<p class="banner soft">${esc(t('home_on_leave'))}</p>` : ''}
       ${manageRow(ctx)}
       ${owed}
       ${VUI.homeTodo(ctx.team.id, voting)}
@@ -528,7 +531,7 @@ const PAGES = {
       const m = formatDate(d.date, lang(), { weekday: false, month: 'long', year: true }).replace(/^\d+\s*(de\s)?/, '');
       if (m !== month) { html += `<h2 class="label day-head">${esc(m)}</h2>`; month = m; }
       html += `<div class="${d.id === next ? 'is-next' : ''}${d.date < today ? ' past' : ''}">${d.id === next ? `<span class="next-flag">${esc(t('calendar_next'))}</span>` : ''}
-        ${dayCard(d, { teamId: ctx.team.id, reply: data.replies[d.id], calledUp: data.calledUp.has(d.id), now, playerId: ctx.playerId, frozen: ctx.frozen, withButtons: false, us: ctx.team })}</div>`;
+        ${dayCard(d, { teamId: ctx.team.id, reply: data.replies[d.id], calledUp: data.calledUp.has(d.id), now, playerId: R.replier(ctx), frozen: ctx.frozen, withButtons: false, us: ctx.team })}</div>`;
     }
     return teamShell(ctx, 'calendar', html || empty(t('calendar_empty')));
   },
@@ -543,7 +546,7 @@ const PAGES = {
     const d = det.day, now = nowIn(ctx.team);
     const myReply = ctx.playerId ? det.replies[ctx.playerId] ?? null : null;
     const calledUp = det.callupIds.includes(ctx.playerId);
-    const st = R.replyState(d, { now, playerId: ctx.playerId, calledUp, frozen: ctx.frozen });
+    const st = R.replyState(d, { now, playerId: R.replier(ctx), calledUp, frozen: ctx.frozen });
     const place = where(d, ctx.team);
     const maps = mapsUrl(place);
     const kit = d.kitId ? ctx.kits.get(d.kitId) : null;
@@ -576,7 +579,7 @@ const PAGES = {
         ${replyButtons(d, ctx.team.id, myReply, st.open)}
         ${myReply ? `<p class="current">${replyPill(myReply)}</p>` : ''}
         ${st.open ? '' : `<p class="muted">${esc(t('reply_closed'))}</p>`}</section>`
-        : (ctx.playerId && d.kind !== 'training' && d.callupConfirmed && !calledUp && d.status === 'scheduled' ? `<p class="muted">${esc(t('home_not_called_up'))}</p>` : '')}
+        : (R.replier(ctx) && d.kind !== 'training' && d.callupConfirmed && !calledUp && d.status === 'scheduled' ? `<p class="muted">${esc(t('home_not_called_up'))}</p>` : '')}
       ${d.status !== 'cancelled' ? `<div class="counts" aria-label="${attr(t('web_replies_title'))}">
         <div class="count ok"><b>${counts.going}</b><span>${esc(t('counter_going'))}</span></div>
         <div class="count late"><b>${counts.late}</b><span>${esc(t('counter_late'))}</span></div>
@@ -823,6 +826,8 @@ function replyDialog(type, day, current) {
 async function onReply(btn) {
   const { team: teamId, day: dayId, type } = btn.dataset;
   const ctx = S.ctx.get(teamId) ?? await teamCtx(teamId);
+  // On leave (0070): a stale page shows the notice instead of a refused write.
+  if (ctx?.onLeave) { toast(t('home_on_leave')); return render(); }
   if (!ctx?.playerId) return;
   const data = await S.backend.days(ctx);
   const day = data.days.find((d) => d.id === dayId) ?? (await S.backend.dayDetail(ctx, dayId))?.day;

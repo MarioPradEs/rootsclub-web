@@ -288,6 +288,15 @@ export function playerForm(p = null) {
 }
 
 /** The form as a draft for checkPlayer. */
+/**
+ * PlayerLeave (0070): a day row from [today] on that is not played yet; sending a player on leave takes him out of
+ * these days' call-ups and replies, past and played ones keep them.
+ */
+export const dayToCome = (row, today) => row.date >= today && row.status !== 'played' && row.goals_for == null;
+
+/** Saving [wasActive] → [nowActive] sends the player on leave (and so asks first). */
+export const leaving = (wasActive, nowActive) => !!wasActive && !nowActive;
+
 export const draftOf = (f) => ({ name: f.name, shirtNumber: parseNumber(f.number), active: f.active });
 
 /**

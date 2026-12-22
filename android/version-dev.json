@@ -1,7 +1,7 @@
 {
-  "versionCode": 35,
-  "versionName": "0.0.34",
+  "versionCode": 36,
+  "versionName": "0.0.35",
   "url": "https://marioprades.github.io/rootsclub-web/android/RootsClub-dev.apk",
   "mandatory": false,
-  "notes": "Hora por confirmar en los días, «nueva fecha por confirmar» en los aplazados, y vuelven la dirección y el Maps de los campos en los partidos."
+  "notes": "Al dar de baja a un jugador sale de las próximas convocatorias (te avisa antes de cuántas), y de baja ya no vota en las votaciones."
 }

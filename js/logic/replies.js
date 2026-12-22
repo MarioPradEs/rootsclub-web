@@ -27,6 +27,9 @@ export function mayAnswer(day, calledUp) {
   return isTraining(day) || !day.callupConfirmed || !!calledUp;
 }
 
+/** Who answers for me in this team: my player, unless he is on leave («De baja», 0070) — then nobody. */
+export const replier = (ctx) => (ctx?.onLeave ? null : ctx?.playerId ?? null);
+
 /** What the reply buttons need: shown at all, and editable now. */
 export function replyState(day, { now, playerId, calledUp, frozen }) {
   const allowed = !!playerId && !frozen && day.status === 'scheduled' && mayAnswer(day, calledUp);

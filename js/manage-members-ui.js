@@ -2,7 +2,7 @@
 // PlayerEditScreen / PhotoReviews and the invite dialog. Rules in logic/manage.js; calls in data-supabase-manage.js.
 // What stays in Android: roles and permissions, handing the admin over, a player's photo, staff flag, join date and
 // private data. Every value from the server goes through esc() / attr().
-import { t, lang } from './i18n.js';
+import { t, tp, lang } from './i18n.js';
 import { esc, attr, requiredLabel, requiredNote } from './ui.js';
 import * as MG from './logic/manage.js';
 import { registerManagePages, backToMenu } from './manage-menu.js';
@@ -271,6 +271,11 @@ export function installManage({ root, S, render, toast, sheet }) {
         const problem = MG.checkPlayer(MG.draftOf(f), p?.id ?? null, st.players);
         if (problem) { f.error = t(MG.errorKey(problem)); return paint(); }
         f.busy = true; f.error = ''; paint();
+        // «¿Dar de baja?» (0070): only when he would leave call-ups to come.
+        if (p && MG.leaving(p.active, f.active)) {
+          const n = await S.backend.upcomingCallups(st.ctx, p.id).catch(() => 0);
+          if (n > 0 && !confirm(tp('player_leave_confirm', n, n))) { f.busy = false; return paint(); }
+        }
         try {
           await S.backend.savePlayer(st.ctx, p?.id ?? null, f);
           close();

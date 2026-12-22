@@ -14,12 +14,15 @@ const ROLE_PARAMS = ['directiva', 'coach', 'treasurer', 'player', 'co_admin'];
 
 /**
  * [w] = the demo world of createFakeAdapter: { teams, days, callups, players, rivals, kits, getReplies(), setReplies(list),
+ * playerLeft(id) (his open votes), clock(),
  * offline, role (?role=…), me, d(n) (today + n days), later(value), dayRow(o) }. Adds a past training, the played match's
  * call-up, some replies and marks, three join requests and a photo waiting for review.
  */
 export function demoManage(w) {
   const { teams, days, callups, players, rivals, kits, offline = false, me = 'u-me', d, later } = w;
   const myRole = ROLE_PARAMS.includes(w.role) ? w.role : 'admin';
+  /** Day ids of [teamId] to come (MG.dayToCome): today and later, not played. */
+  const toCome = (teamId) => new Set(days.filter((x) => x.team_id === teamId && MG.dayToCome(x, d(0))).map((x) => x.id));
 
   // ---- Members (team_members, member_roles, profiles, member_join_details) ----
   let rows = [
@@ -142,9 +145,33 @@ export function demoManage(w) {
       allowed(ctx.team.id, 'squad');
       const problem = MG.checkPlayer(MG.draftOf(form), playerId, teamPlayers(ctx.team.id));
       if (problem) throw refuse(problem, problem);
-      if (playerId == null) players.push({ id: `pn${++seq}`, ...MG.newPlayerRow(ctx.team.id, form) });
-      else Object.assign(players.find((p) => p.id === playerId), MG.playerColumns(form));
+      if (playerId == null) {
+        const row = { id: `pn${++seq}`, ...MG.newPlayerRow(ctx.team.id, form) };
+        players.push(row.is_active === false ? { ...row, leaves: [{ left: w.clock(), back: null }] } : row);
+      }
+      else {
+        const row = players.find((p) => p.id === playerId);
+        const was = row.is_active !== false;
+        Object.assign(row, MG.playerColumns(form));
+        // On leave (0070 players_left_cleanup): out of the call-ups and replies of the days to come.
+        if (MG.leaving(was, row.is_active)) {
+          row.leaves = [...(row.leaves ?? []), { left: w.clock(), back: null }];   // player_leaves (0071)
+          w.playerLeft(playerId);
+          const coming = toCome(ctx.team.id);
+          for (let i = callups.length - 1; i >= 0; i -= 1) if (callups[i].player_id === playerId && coming.has(callups[i].day_id)) callups.splice(i, 1);
+          w.setReplies(w.getReplies().filter((r) => !(r.player_id === playerId && coming.has(r.day_id))));
+        } else if (!was && row.is_active) {
+          w.playerLeft(playerId);
+          row.leaves = (row.leaves ?? []).map((l) => (l.back == null ? { ...l, back: w.clock() } : l));
+        }
+      }
       return later(null);
+    },
+    /** player_upcoming_callups (0070): how many call-ups to come he would leave. */
+    async upcomingCallups(ctx, playerId) {
+      allowed(ctx.team.id, 'squad');
+      const coming = toCome(ctx.team.id);
+      return later(callups.filter((c) => c.player_id === playerId && coming.has(c.day_id)).length);
     },
     async inviteCode(ctx) { return later(codes[ctx.team.id] ?? teams.find((x) => x.id === ctx.team.id)?.invite_code ?? ''); },
     async regenerateInviteCode(ctx) {
